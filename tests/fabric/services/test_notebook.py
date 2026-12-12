@@ -110,6 +110,21 @@ class TestFabricNotebookService:
 
         assert definition["folderId"] == "folder-1"
 
+    def test_pending_notebook_creation_keeps_operation_id(
+        self, notebook_service, mock_item_service
+    ):
+        from ms_fabric_mcp_server.client.exceptions import \
+            FabricOperationPendingError
+
+        mock_item_service.create_item.side_effect = FabricOperationPendingError(
+            "op1", 400
+        )
+        with pytest.raises(FabricOperationPendingError) as exc:
+            notebook_service.create_notebook(
+                "Lab", "Test", notebook_content={"cells": []}
+            )
+        assert exc.value.operation_id == "op1"
+
     def test_create_notebook_success(
         self, notebook_service, mock_item_service, mock_workspace_service
     ):
@@ -225,12 +240,18 @@ class TestFabricNotebookService:
         assert result == notebook_content
         mock_fabric_client.make_api_request.assert_called_once()
 
+    @pytest.fixture
+    def poll_transport(self, mock_fabric_client):
+        del mock_fabric_client.make_api_request
+        mock_fabric_client._session.request = Mock()
+        return mock_fabric_client._session.request
+
     def test_get_notebook_definition_lro_success(
         self,
         notebook_service,
         mock_item_service,
         mock_workspace_service,
-        mock_fabric_client,
+        poll_transport,
     ):
         """Handle 202 LRO with success status."""
         mock_workspace_service.resolve_workspace_id.return_value = "ws-123"
@@ -255,12 +276,12 @@ class TestFabricNotebookService:
         }
 
         initial = _make_response(
-            202, headers={"Location": "https://poll", "Retry-After": "0"}
+            202, headers={"x-ms-operation-id": "op", "Retry-After": "0"}
         )
         poll = _make_response(200, {"status": "Succeeded"})
         result_resp = _make_response(200, definition_response)
 
-        mock_fabric_client.make_api_request.side_effect = [initial, poll, result_resp]
+        poll_transport.side_effect = [initial, poll, result_resp]
 
         with patch("time.sleep", return_value=None):
             result = notebook_service.get_notebook_definition("Workspace", "Notebook")
@@ -272,7 +293,7 @@ class TestFabricNotebookService:
         notebook_service,
         mock_item_service,
         mock_workspace_service,
-        mock_fabric_client,
+        poll_transport,
     ):
         """LRO failed status raises FabricError."""
         mock_workspace_service.resolve_workspace_id.return_value = "ws-123"
@@ -284,13 +305,17 @@ class TestFabricNotebookService:
         )
 
         initial = _make_response(
-            202, headers={"Location": "https://poll", "Retry-After": "0"}
+            202,
+            headers={
+                "Location": "https://api.fabric.microsoft.com/v1/operations/op",
+                "Retry-After": "0",
+            },
         )
         poll = _make_response(200, {"status": "Failed", "error": {"message": "boom"}})
-        mock_fabric_client.make_api_request.side_effect = [initial, poll]
+        poll_transport.side_effect = [initial, poll]
 
         with patch("time.sleep", return_value=None):
-            with pytest.raises(FabricError):
+            with pytest.raises(FabricError, match="boom"):
                 notebook_service.get_notebook_definition("Workspace", "Notebook")
 
     def test_get_notebook_definition_lro_retry_after_non_integer(
@@ -298,7 +323,7 @@ class TestFabricNotebookService:
         notebook_service,
         mock_item_service,
         mock_workspace_service,
-        mock_fabric_client,
+        poll_transport,
     ):
         """LRO handles non-integer Retry-After headers."""
         mock_workspace_service.resolve_workspace_id.return_value = "ws-123"
@@ -325,26 +350,26 @@ class TestFabricNotebookService:
         initial = _make_response(
             202,
             headers={
-                "Location": "https://poll",
+                "x-ms-operation-id": "op",
                 "Retry-After": "Wed, 21 Oct 2015 07:28:00 GMT",
             },
         )
         poll = _make_response(200, {"status": "Succeeded"})
         result_resp = _make_response(200, definition_response)
-        mock_fabric_client.make_api_request.side_effect = [initial, poll, result_resp]
+        poll_transport.side_effect = [initial, poll, result_resp]
 
         with patch("time.sleep", return_value=None) as sleep_mock:
             result = notebook_service.get_notebook_definition("Workspace", "Notebook")
 
         assert result == notebook_content
-        sleep_mock.assert_called_once_with(5)
+        sleep_mock.assert_called_once_with(2)
 
     def test_get_notebook_definition_lro_in_progress(
         self,
         notebook_service,
         mock_item_service,
         mock_workspace_service,
-        mock_fabric_client,
+        poll_transport,
     ):
         """LRO continues polling on non-terminal status."""
         mock_workspace_service.resolve_workspace_id.return_value = "ws-123"
@@ -369,7 +394,7 @@ class TestFabricNotebookService:
         }
 
         initial = _make_response(
-            202, headers={"Location": "https://poll", "Retry-After": "0"}
+            202, headers={"x-ms-operation-id": "op", "Retry-After": "0"}
         )
         poll_running = _make_response(
             200, {"status": "Running"}, headers={"Retry-After": "0"}
@@ -378,7 +403,7 @@ class TestFabricNotebookService:
         poll_succeeded = _make_response(200, {"status": "Succeeded"})
         result_resp = _make_response(200, definition_response)
 
-        mock_fabric_client.make_api_request.side_effect = [
+        poll_transport.side_effect = [
             initial,
             poll_running,
             poll_accepted,
@@ -396,9 +421,9 @@ class TestFabricNotebookService:
         notebook_service,
         mock_item_service,
         mock_workspace_service,
-        mock_fabric_client,
+        poll_transport,
     ):
-        """LRO timeout raises FabricError after max retries."""
+        """A delayed poll must not exceed the client polling budget."""
         mock_workspace_service.resolve_workspace_id.return_value = "ws-123"
         mock_item_service.get_item_by_name.return_value = FabricItem(
             id="nb-123",
@@ -408,13 +433,12 @@ class TestFabricNotebookService:
         )
 
         initial = _make_response(
-            202, headers={"Location": "https://poll", "Retry-After": "0"}
+            202, headers={"x-ms-operation-id": "op", "Retry-After": "400"}
         )
-        poll = _make_response(202, headers={"Retry-After": "0"})
-        mock_fabric_client.make_api_request.side_effect = [initial] + [poll] * 30
+        poll_transport.side_effect = [initial]
 
         with patch("time.sleep", return_value=None):
-            with pytest.raises(FabricError):
+            with pytest.raises(FabricError, match="operation op"):
                 notebook_service.get_notebook_definition("Workspace", "Notebook")
 
     def test_get_notebook_definition_lro_missing_location(
@@ -422,7 +446,7 @@ class TestFabricNotebookService:
         notebook_service,
         mock_item_service,
         mock_workspace_service,
-        mock_fabric_client,
+        poll_transport,
     ):
         """LRO without Location header raises FabricError."""
         mock_workspace_service.resolve_workspace_id.return_value = "ws-123"
@@ -434,7 +458,7 @@ class TestFabricNotebookService:
         )
 
         initial = _make_response(202)
-        mock_fabric_client.make_api_request.return_value = initial
+        poll_transport.return_value = initial
 
         with pytest.raises(FabricError):
             notebook_service.get_notebook_definition("Workspace", "Notebook")

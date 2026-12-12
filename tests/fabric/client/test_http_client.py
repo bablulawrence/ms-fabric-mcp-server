@@ -294,6 +294,47 @@ class TestFabricClient:
         assert exc.value.operation_id == "op-42"
         sleep.assert_called_once_with(2)
 
+    @pytest.mark.parametrize("poll", [False, True])
+    @patch("ms_fabric_mcp_server.client.http_client.DefaultAzureCredential")
+    def test_creation_receipt_without_result_location(
+        self, credential, mock_fabric_config, mock_requests_response, poll
+    ):
+        from ms_fabric_mcp_server.client.http_client import FabricClient
+        from ms_fabric_mcp_server.services.item import FabricItemService
+
+        client = FabricClient(mock_fabric_config)
+        body = {"displayName": "N", "type": "Notebook"}
+        accepted = mock_requests_response(202, {"id": "nb"})
+        responses = [accepted]
+        if poll:
+            accepted.headers = {"x-ms-operation-id": "op", "Retry-After": "0"}
+            responses.append(mock_requests_response(200, {"status": "Succeeded"}))
+        responses.append(mock_requests_response(200, dict(body, id="nb")))
+        client._session.request = Mock(side_effect=responses)
+        assert FabricItemService(client).create_item("ws", body).id == "nb"
+        assert client._session.request.call_args.kwargs["url"].endswith("/items/nb")
+
+    @patch("ms_fabric_mcp_server.client.http_client.time.sleep")
+    def test_result_failure_preserves_success(
+        self, sleep, mock_fabric_client, mock_requests_response
+    ):
+        from ms_fabric_mcp_server.client.exceptions import (
+            FabricConnectionError, FabricOperationResultError)
+
+        accepted = mock_requests_response(202)
+        accepted.headers = {"x-ms-operation-id": "op1"}
+        completed = mock_requests_response(200, {"status": "Succeeded"})
+        completed.headers = {
+            "Location": "https://api.fabric.microsoft.com/v1/operations/op1/result"
+        }
+        mock_fabric_client.make_api_request.side_effect = [
+            completed,
+            FabricConnectionError("timeout"),
+        ]
+        with pytest.raises(FabricOperationResultError, match="succeeded") as exc:
+            mock_fabric_client._handle_lro_response(accepted)
+        assert exc.value.operation_id == "op1"
+
 
 @pytest.mark.unit
 class TestFabricClientExports:

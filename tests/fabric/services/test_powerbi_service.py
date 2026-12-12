@@ -70,6 +70,7 @@ class TestFabricPowerBIService:
         "headers",
         [
             {"x-ms-request-id": "new"},
+            {"RequestId": "new"},
             {"Location": "https://api.powerbi.com/groups/ws/datasets/sm/refreshes/new"},
         ],
     )
@@ -88,6 +89,19 @@ class TestFabricPowerBIService:
         result = service.refresh_semantic_model("Lab", "Sales")
         assert result["refresh_id"] == "new"
         assert result["status"] == "error"
+
+    def test_history_failure_preserves_refresh_receipt(self):
+        client = Mock()
+        client.make_powerbi_request.side_effect = [
+            _make_response({}, {"x-ms-request-id": "accepted"}),
+            FabricError("history unavailable"),
+        ]
+        result = FabricPowerBIService(
+            client, Mock(), Mock(), refresh_wait_timeout=1
+        ).refresh_semantic_model("Lab", "Sales")
+        assert result["refresh_id"] == "accepted"
+        assert result["error_code"] == "REFRESH_STATUS_UNAVAILABLE"
+        assert 0 < client.make_powerbi_request.call_args.kwargs["timeout"] <= 1
 
     def test_refresh_without_id_does_not_guess(self):
         client = Mock()

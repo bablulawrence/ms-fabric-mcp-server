@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional, Union
 from ..client.exceptions import (FabricAPIError, FabricError,
                                  FabricItemNotFoundError,
                                  FabricOperationPendingError,
+                                 FabricOperationResultError,
                                  FabricValidationError)
 from ..client.http_client import FabricClient
 from ..models.item import FabricItem
@@ -191,66 +192,14 @@ class FabricNotebookService:
 
         return definition
 
-    @staticmethod
-    def _parse_retry_after(headers: Dict[str, Any], default: int = 5) -> int:
-        """Safely parse Retry-After header with fallback default."""
-        value = headers.get("Retry-After", default)
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return default
-
     def _get_notebook_definition_response(
         self, workspace_id: str, notebook_id: str
     ) -> Dict[str, Any]:
         response = self.client.make_api_request(
             "POST",
             f"workspaces/{workspace_id}/items/{notebook_id}/getDefinition?format=ipynb",
+            wait_for_lro=True,
         )
-
-        if response.status_code == 202:
-            location = response.headers.get("Location")
-            retry_after = self._parse_retry_after(response.headers, 5)
-
-            if not location:
-                raise FabricError("No Location header in 202 response")
-
-            max_retries = 30
-            for _ in range(max_retries):
-                time.sleep(retry_after)
-                poll_response = self.client.make_api_request("GET", location)
-                if poll_response.status_code == 200:
-                    op_result = poll_response.json()
-                    if op_result.get("status") == "Succeeded":
-                        result_response = self.client.make_api_request(
-                            "GET",
-                            f"{location}/result",
-                        )
-                        if result_response.status_code == 200:
-                            return result_response.json()
-                        raise FabricAPIError(
-                            result_response.status_code,
-                            f"Failed to get definition result: {result_response.text}",
-                        )
-                    if op_result.get("status") == "Failed":
-                        error_msg = op_result.get("error", {}).get(
-                            "message", "Unknown error"
-                        )
-                        raise FabricError(f"Operation failed: {error_msg}")
-
-                    retry_after = self._parse_retry_after(poll_response.headers, 5)
-                    continue
-
-                if poll_response.status_code == 202:
-                    retry_after = self._parse_retry_after(poll_response.headers, 5)
-                    continue
-
-                raise FabricAPIError(
-                    poll_response.status_code,
-                    f"Failed to poll operation: {poll_response.text}",
-                )
-
-            raise FabricError("Timeout waiting for notebook definition")
 
         definition_response = response.json()
         if definition_response is None:
@@ -400,6 +349,8 @@ class FabricNotebookService:
                 message=f"Notebook '{notebook_name}' created successfully",
             )
 
+        except (FabricOperationPendingError, FabricOperationResultError):
+            raise
         except (
             FabricItemNotFoundError,
             FabricValidationError,
@@ -594,7 +545,7 @@ class FabricNotebookService:
                 workspace_id=workspace_id,
             )
 
-        except FabricOperationPendingError:
+        except (FabricOperationPendingError, FabricOperationResultError):
             raise
         except (FabricItemNotFoundError, FabricValidationError, FabricAPIError) as exc:
             logger.error(f"Notebook update failed: {exc}")

@@ -1050,7 +1050,10 @@ class FabricPipelineService:
                 wait_for_lro=True,
             )
             self._verify_pipeline_content(
-                workspace_id, pipeline_id, pipeline_content_json
+                workspace_id,
+                pipeline_id,
+                pipeline_content_json,
+                platform if update_metadata else None,
             )
 
         except FabricValidationError:
@@ -2237,14 +2240,36 @@ class FabricPipelineService:
         self._verify_pipeline_content(workspace_id, pipeline_id, definition)
 
     def _verify_pipeline_content(
-        self, workspace_id: str, pipeline_id: str, expected: Dict[str, Any]
+        self,
+        workspace_id: str,
+        pipeline_id: str,
+        expected: Dict[str, Any],
+        platform: Optional[Dict[str, Any]] = None,
     ) -> None:
         saved = self.item_service.get_item_definition(workspace_id, pipeline_id)
-        for part in saved.get("definition", {}).get("parts", []):
-            if part.get("path") == "pipeline-content.json":
-                if self._decode_definition(part["payload"]) == expected:
-                    return
-                break
+        parts = {
+            p["path"]: p["payload"]
+            for p in saved.get("definition", {}).get("parts", [])
+        }
+        if platform is not None:
+            actual = (
+                self._decode_definition(parts[".platform"])
+                if ".platform" in parts
+                else {}
+            )
+            metadata = actual.get("metadata", {})
+            if not actual or any(
+                key not in metadata or metadata[key] != value
+                for key, value in platform.get("metadata", {}).items()
+            ):
+                raise FabricError(
+                    f"Could not verify the saved metadata of pipeline {pipeline_id}. Inspect the item before retrying."
+                )
+        if (
+            "pipeline-content.json" in parts
+            and self._decode_definition(parts["pipeline-content.json"]) == expected
+        ):
+            return
         raise FabricError(
             f"Could not verify the saved content of pipeline {pipeline_id}. "
             "Inspect the current definition before retrying."

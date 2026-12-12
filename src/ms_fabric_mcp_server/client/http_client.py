@@ -15,7 +15,8 @@ from urllib3.util.retry import Retry
 from .config import FabricConfig
 from .exceptions import (FabricAPIError, FabricAuthError, FabricConfigError,
                          FabricConnectionError, FabricError,
-                         FabricOperationPendingError, FabricRateLimitError)
+                         FabricOperationPendingError,
+                         FabricOperationResultError, FabricRateLimitError)
 
 # Optional: OpenTelemetry instrumentation
 try:
@@ -94,6 +95,10 @@ class FabricClient:
         # The polling loop owns Retry-After and its deadline, not urllib3.
         self._session.mount(
             f"{self.config.BASE_URL.rstrip('/')}/operations/",
+            HTTPAdapter(max_retries=0),
+        )
+        self._session.mount(
+            f"{self.config.POWERBI_BASE_URL.rstrip('/')}/groups/",
             HTTPAdapter(max_retries=0),
         )
 
@@ -205,7 +210,7 @@ class FabricClient:
                     method, endpoint, payload, request_headers, request_timeout, span
                 )
                 return (
-                    self._handle_lro_response(response)
+                    self._handle_lro_response(response, endpoint)
                     if wait_for_lro and response.status_code == 202
                     else response
                 )
@@ -214,7 +219,7 @@ class FabricClient:
                 method, endpoint, payload, request_headers, request_timeout
             )
             return (
-                self._handle_lro_response(response)
+                self._handle_lro_response(response, endpoint)
                 if wait_for_lro and response.status_code == 202
                 else response
             )
@@ -250,7 +255,7 @@ class FabricClient:
         method: str,
         endpoint: str,
         payload: Optional[Dict[str, Any]] = None,
-        timeout: Optional[int] = None,
+        timeout: Optional[float] = None,
         headers: Optional[Dict[str, str]] = None,
     ) -> requests.Response:
         """Make authenticated Power BI REST API request."""
@@ -263,7 +268,9 @@ class FabricClient:
         if headers:
             request_headers.update(headers)
 
-        request_timeout = timeout or self.config.POWERBI_API_CALL_TIMEOUT
+        request_timeout = self.config.POWERBI_API_CALL_TIMEOUT
+        if timeout is not None:
+            request_timeout = min(request_timeout, timeout)
         return self._execute_request(
             method, endpoint, payload, request_headers, request_timeout
         )
@@ -342,7 +349,7 @@ class FabricClient:
             raise FabricError(f"Unexpected error: {exc}")
 
     def _handle_lro_response(
-        self, initial_response: requests.Response
+        self, initial_response: requests.Response, endpoint: str = ""
     ) -> requests.Response:
         """Poll Fabric long-running operations until completion."""
         operation_id = initial_response.headers.get("x-ms-operation-id")
@@ -353,6 +360,9 @@ class FabricClient:
             if path.rpartition("/")[0].split("/")[-1] == "operations":
                 operation_id = path.rsplit("/", 1)[-1]
         if not operation_id:
+            if urlsplit(endpoint).path.endswith("/items"):
+                # The creation service verifies a returned item ID with a separate GET.
+                return initial_response
             raise FabricError(
                 "Fabric accepted the request without an operation ID. Check the item before retrying."
             )
@@ -393,15 +403,30 @@ class FabricClient:
             status = state.get("status")
             if status == "Succeeded":
                 if not response.headers.get("Location"):
-                    return response
+                    if urlsplit(endpoint).path.endswith(
+                        ("/items", "/dataPipelines", "/dataflows")
+                    ):
+                        try:
+                            receipt = initial_response.json()
+                        except ValueError:
+                            receipt = None
+                        if isinstance(receipt, dict) and receipt.get("id"):
+                            return initial_response
+                    if not urlsplit(endpoint).path.endswith(
+                        ("/items", "/dataPipelines", "/dataflows", "/getDefinition")
+                    ):
+                        return response
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise FabricOperationPendingError(operation_id, 0)
-                return self.make_api_request(
-                    "GET",
-                    f"{poll_endpoint}/result",
-                    timeout=min(remaining, self.config.API_CALL_TIMEOUT),
-                )
+                    raise FabricOperationResultError(operation_id, "deadline reached")
+                try:
+                    return self.make_api_request(
+                        "GET",
+                        f"{poll_endpoint}/result",
+                        timeout=min(remaining, self.config.API_CALL_TIMEOUT),
+                    )
+                except FabricError as exc:
+                    raise FabricOperationResultError(operation_id, str(exc)) from exc
             if status in ("Failed", "Canceled", "Cancelled"):
                 raise FabricError(
                     f"Operation {operation_id} {status}: {state.get('error', '')}"

@@ -65,7 +65,11 @@ class FabricPowerBIService:
             path = urlsplit(response.headers.get("Location", "")).path.rstrip("/")
             parent, _, identifier = path.rpartition("/")
             refresh_id = identifier if parent.endswith("/refreshes") else None
-            refresh_id = refresh_id or response.headers.get("x-ms-request-id")
+            refresh_id = (
+                refresh_id
+                or response.headers.get("x-ms-request-id")
+                or response.headers.get("RequestId")
+            )
             if not refresh_id:
                 try:
                     data = response.json()
@@ -124,12 +128,23 @@ class FabricPowerBIService:
         refresh_id: str,
     ) -> Dict[str, Any]:
         deadline = time.monotonic() + self.refresh_wait_timeout
-        while time.monotonic() < deadline:
-            response = self.powerbi_client.make_powerbi_request(
-                "GET",
-                f"groups/{workspace_id}/datasets/{dataset_id}/refreshes?$top=5",
-            )
-            data = response.json() if response is not None else {}
+        while (remaining := deadline - time.monotonic()) > 0:
+            try:
+                response = self.powerbi_client.make_powerbi_request(
+                    "GET",
+                    f"groups/{workspace_id}/datasets/{dataset_id}/refreshes?$top=5",
+                    timeout=remaining,
+                )
+                data = response.json()
+            except (FabricError, ValueError) as exc:
+                return {
+                    "status": "error",
+                    "error_code": "REFRESH_STATUS_UNAVAILABLE",
+                    "retry_after": getattr(exc, "retry_after", None),
+                    "refresh_id": refresh_id,
+                    "refresh_status": "Unknown",
+                    "message": f"Cannot confirm refresh {refresh_id}: {exc}. Check history before retrying.",
+                }
             entries = data.get("value", []) if isinstance(data, dict) else []
             for entry in entries:
                 if refresh_id not in (entry.get("requestId"), str(entry.get("id", ""))):

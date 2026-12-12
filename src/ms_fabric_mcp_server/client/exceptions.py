@@ -74,6 +74,18 @@ class FabricOperationPendingError(FabricAPIError):
         self.retry_after = retry_after
 
 
+class FabricOperationResultError(FabricAPIError):
+    """The operation succeeded but retrieving its result did not."""
+
+    def __init__(self, operation_id: str, reason: str):
+        super().__init__(
+            200,
+            f"Operation {operation_id} succeeded, but its result is unavailable: {reason}. "
+            "Retry get_operation_result only, not the original operation.",
+        )
+        self.operation_id = operation_id
+
+
 class FabricValidationError(FabricError):
     """Validation errors for input parameters."""
 
@@ -145,6 +157,7 @@ __all__ = [
     "FabricJobTimeoutError",
     "FabricAPIError",
     "FabricOperationPendingError",
+    "FabricOperationResultError",
     "FabricValidationError",
     "FabricConfigError",
     "FabricConnectionError",

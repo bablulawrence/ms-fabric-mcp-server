@@ -20,6 +20,7 @@ from ..client.exceptions import (FabricAPIError, FabricAuthError,
                                  FabricItemNotFoundError, FabricLivyError,
                                  FabricLivyTimeoutError,
                                  FabricOperationPendingError,
+                                 FabricOperationResultError,
                                  FabricRateLimitError, FabricValidationError,
                                  FabricWorkspaceNotFoundError)
 
@@ -34,6 +35,7 @@ _ERROR_CODE_MAP = {
     FabricConnectionError: "CONNECTION_ERROR",
     FabricRateLimitError: "RATE_LIMIT",
     FabricOperationPendingError: "OPERATION_PENDING",
+    FabricOperationResultError: "OPERATION_RESULT_UNAVAILABLE",
     FabricLivyTimeoutError: "LIVY_TIMEOUT",
     FabricLivyError: "LIVY_ERROR",
     FabricAPIError: "API_ERROR",
@@ -89,6 +91,9 @@ def handle_tool_errors(tool_func: Callable) -> Callable:
             if isinstance(exc, FabricOperationPendingError):
                 response["operation_id"] = exc.operation_id
                 response["retry_after"] = exc.retry_after
+            if isinstance(exc, FabricOperationResultError):
+                response["operation_id"] = exc.operation_id
+                response["operation_status"] = "Succeeded"
         if (
             isinstance(response, dict)
             and response.get("status") == "error"

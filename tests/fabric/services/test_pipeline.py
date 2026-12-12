@@ -627,6 +627,35 @@ class TestFabricPipelineService:
         assert payload[1]["path"] == ".platform"
         assert _decode_payload(payload[1]["payload"]) == platform
 
+    def test_pipeline_metadata_must_match(self, pipeline_service, mock_item_service):
+        content = {"properties": {"activities": []}}
+        mock_item_service.get_item_definition.side_effect = [
+            {
+                "definition": {
+                    "parts": [
+                        {
+                            "path": "pipeline-content.json",
+                            "payload": pipeline_service._encode_definition(content),
+                        },
+                        {
+                            "path": ".platform",
+                            "payload": pipeline_service._encode_definition(
+                                {"metadata": {"description": "old"}}
+                            ),
+                        },
+                    ]
+                }
+            }
+        ]
+        with pytest.raises(FabricError, match="saved metadata"):
+            pipeline_service.update_pipeline_definition(
+                "ws",
+                "pipe",
+                content,
+                {"metadata": {"description": "new"}},
+                update_metadata=True,
+            )
+
     def test_pipeline_readback_mismatch(
         self, pipeline_service, mock_item_service, mock_client
     ):
