@@ -426,10 +426,12 @@ def register_semantic_model_tools(
             workspace_name: The display name of the workspace.
             semantic_model_name: Name of the semantic model (optional if ID provided).
             semantic_model_id: ID of the semantic model (optional if name provided).
-            definition: Full Fabric envelope dict `{"definition": {"parts": [...]}}` as
-                returned by get_semantic_model_definition. Mutually exclusive with
-                *definition_file_path*. For changing an existing measure expression in
-                place, prefer edit_semantic_model with measure_updates.
+            definition: Full Fabric envelope `get_result["definition"]` (shape
+                `{"definition": {"parts": [...]}}`) from get_semantic_model_definition
+                after editing `get_result["definition"]["definition"]["parts"]`.
+                Mutually exclusive with *definition_file_path*. For changing an
+                existing measure expression in place, prefer edit_semantic_model
+                with measure_updates.
             definition_file_path: Local file path to a definition JSON file.
                 Mutually exclusive with *definition*.
 
