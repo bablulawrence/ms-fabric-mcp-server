@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastmcp import FastMCP
 
-from ..client.exceptions import FabricValidationError
+from ..client.exceptions import FabricError, FabricValidationError
 from ..services.connections import (build_cloud_connection_payload,
                                     list_supported_connection_types,
                                     project_connection, project_gateway,
@@ -123,7 +123,7 @@ def register_operations_tools(mcp: FastMCP, editor: DefinitionEditor) -> None:
         - action="test": requires connection_id; returns Online/Offline status and upstream errors.
         - action="types": optional connection_type (returns full parameter schema for that connector) and optional gateway_id.
         - action="gateways": list accessible gateways (omits publicKey).
-        - action="create": creates a ShareableCloud connection. Call action="types" with connection_type first to get the exact creation_method and parameter schemas (each parameter requires {name, dataType, value}). For Basic/Key/SharedAccessSignature/ServicePrincipal, pass local environment variable NAMES in credential_env_vars rather than raw secrets. OAuth2 and on-premises gateway creation require Fabric Portal.
+        - action="create": creates a ShareableCloud connection. Call action="types" with connection_type first to get the exact creation_method and parameter schemas (each parameter requires {name, dataType, value}). For Basic/Key/SharedAccessSignature/ServicePrincipal, pass host environment variable names matching FABRIC_CONN_<NAME> in credential_env_vars rather than raw secrets. OAuth2 and on-premises gateway creation require Fabric Portal.
         - action="delete": requires connection_id.
         """
         create_args = (
@@ -152,7 +152,9 @@ def register_operations_tools(mcp: FastMCP, editor: DefinitionEditor) -> None:
                     wait_for_lro=True,
                 ).json()
                 return project_test_result(str(connection_id), data)
-            client.make_api_request("DELETE", f"connections/{connection_id}")
+            client.make_api_request(
+                "DELETE", f"connections/{connection_id}", wait_for_lro=True
+            )
             return {
                 "status": "success",
                 "deleted_connection_id": str(connection_id),
@@ -217,6 +219,11 @@ def register_operations_tools(mcp: FastMCP, editor: DefinitionEditor) -> None:
         created = client.make_api_request(
             "POST", "connections", payload=payload, wait_for_lro=True
         ).json()
+        if not isinstance(created, dict) or not created.get("id"):
+            raise FabricError(
+                "Connection creation completed without returning a connection ID. "
+                "Inspect list_connections before retrying."
+            )
         return {"status": "success", "connection": project_connection(created)}
 
     @mcp.tool(title="Manage Item Schedules")

@@ -1,9 +1,13 @@
 """Safe projection, testing, schema discovery and cloud creation for Fabric connections."""
 
 import os
+import re
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
-from ..client.exceptions import FabricValidationError
+from ..client.exceptions import FabricError, FabricValidationError
+
+_ENV_VAR_RE = re.compile(r"^FABRIC_CONN_[A-Z0-9_]+$")
 
 _CONNECTION_FIELDS = (
     "id",
@@ -36,15 +40,29 @@ _REQUIRED_ENV_FIELDS: dict[str, tuple[str, ...]] = {
 }
 
 
+def _sanitize_path(value: Any) -> Any:
+    """Strip userinfo, query tokens and fragments from URL-shaped connection paths."""
+    if not isinstance(value, str):
+        return value
+    parsed = urlsplit(value)
+    if parsed.scheme.lower() in ("http", "https") and parsed.netloc:
+        host = parsed.hostname or ""
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        netloc = f"{host}:{parsed.port}" if parsed.port else host
+        return urlunsplit((parsed.scheme, netloc, parsed.path, "", ""))
+    return value
+
+
 def project_connection(row: dict[str, Any]) -> dict[str, Any]:
-    """Return non-secret connection metadata including connector type and target path."""
+    """Return non-secret connection metadata including connector type and sanitized target path."""
     entry = {k: v for k, v in row.items() if k in _CONNECTION_FIELDS}
     details = row.get("connectionDetails")
     if isinstance(details, dict):
         if details.get("type") is not None:
             entry["connection_type"] = details["type"]
         if details.get("path") is not None:
-            entry["connection_path"] = details["path"]
+            entry["connection_path"] = _sanitize_path(details["path"])
     creds = row.get("credentialDetails")
     if isinstance(creds, dict) and creds.get("credentialType") is not None:
         entry["credential_type"] = creds["credentialType"]
@@ -52,7 +70,13 @@ def project_connection(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def project_test_result(connection_id: str, data: dict[str, Any]) -> dict[str, Any]:
-    """Project testConnection response into status and sanitized upstream errors."""
+    """Project testConnection response into verified Online/Offline status and upstream errors."""
+    status = data.get("status") if isinstance(data, dict) else None
+    if status not in ("Online", "Offline"):
+        raise FabricError(
+            f"Connection test for {connection_id} completed without an Online/Offline status. "
+            "Inspect the connection before retrying."
+        )
     errors = []
     for err in data.get("errors") or []:
         if isinstance(err, dict):
@@ -66,7 +90,7 @@ def project_test_result(connection_id: str, data: dict[str, Any]) -> dict[str, A
     return {
         "status": "success",
         "connection_id": connection_id,
-        "connection_status": data.get("status"),
+        "connection_status": status,
         "errors": errors,
     }
 
@@ -224,18 +248,18 @@ def build_cloud_connection_payload(
         credentials = {"credentialType": credential_type}
         for key in required_fields:
             var_name = env_map[key]
-            if not isinstance(var_name, str) or not var_name.strip():
+            if not isinstance(var_name, str) or not _ENV_VAR_RE.fullmatch(var_name):
                 raise FabricValidationError(
                     "credential_env_vars",
                     key,
-                    f"Provide a local environment variable name for '{key}'",
+                    f"Credential '{key}' must reference an environment variable matching FABRIC_CONN_<NAME>",
                 )
             secret = os.environ.get(var_name)
             if not secret:
                 raise FabricValidationError(
                     "credential_env_vars",
-                    var_name,
-                    f"Environment variable '{var_name}' is not set or empty on the MCP host",
+                    key,
+                    f"Environment variable '{var_name}' for '{key}' is not set or empty on the MCP host",
                 )
             credentials[key] = secret
 

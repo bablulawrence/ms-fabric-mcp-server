@@ -374,19 +374,52 @@ def test_manage_connection_workflows_and_secret_safety(monkeypatch):
                 {"name": "url", "dataType": "Text", "value": "https://example.test"}
             ],
             credential_type="Basic",
-            credential_env_vars={"username": "MISSING_U", "password": "MISSING_P"},
+            credential_env_vars={
+                "username": "FABRIC_CONN_MISSING_U",
+                "password": "FABRIC_CONN_MISSING_P",
+            },
         )["error_code"]
         == "VALIDATION_ERROR"
     )
+    raw_secret_err = tools["manage_connection"](
+        action="create",
+        display_name="RawSecret",
+        connection_type="Web",
+        creation_method="Web",
+        parameters=[
+            {"name": "url", "dataType": "Text", "value": "https://example.test"}
+        ],
+        credential_type="Key",
+        credential_env_vars={"key": "RAW-SUPER-SECRET-TOKEN-999"},
+    )
+    assert raw_secret_err["error_code"] == "VALIDATION_ERROR"
+    assert "RAW-SUPER-SECRET-TOKEN-999" not in json.dumps(raw_secret_err)
 
-    monkeypatch.setenv("TEST_CONN_USER", "svc_user")
-    monkeypatch.setenv("TEST_CONN_PASS", "super-secret-value")
+    arbitrary_env_err = tools["manage_connection"](
+        action="create",
+        display_name="HostToken",
+        connection_type="Web",
+        creation_method="Web",
+        parameters=[
+            {"name": "url", "dataType": "Text", "value": "https://example.test"}
+        ],
+        credential_type="Key",
+        credential_env_vars={"key": "GITHUB_TOKEN"},
+    )
+    assert arbitrary_env_err["error_code"] == "VALIDATION_ERROR"
+    assert "GITHUB_TOKEN" not in json.dumps(arbitrary_env_err)
+
+    monkeypatch.setenv("FABRIC_CONN_TEST_USER", "svc_user")
+    monkeypatch.setenv("FABRIC_CONN_TEST_PASS", "super-secret-value")
     api.make_api_request.return_value.json.return_value = {
         "id": str(cid),
         "displayName": "Rates",
         "connectivityType": "ShareableCloud",
         "privacyLevel": "Public",
-        "connectionDetails": {"type": "Web", "path": "https://example.test"},
+        "connectionDetails": {
+            "type": "Web",
+            "path": "https://user:pass@example.test/rates?sig=token#frag",
+        },
         "credentialDetails": {"credentialType": "Basic"},
     }
     created = tools["manage_connection"](
@@ -400,12 +433,15 @@ def test_manage_connection_workflows_and_secret_safety(monkeypatch):
         credential_type="Basic",
         privacy_level="Public",
         credential_env_vars={
-            "username": "TEST_CONN_USER",
-            "password": "TEST_CONN_PASS",
+            "username": "FABRIC_CONN_TEST_USER",
+            "password": "FABRIC_CONN_TEST_PASS",
         },
     )
     assert created["status"] == "success"
+    assert created["connection"]["connection_path"] == "https://example.test/rates"
     assert "super-secret-value" not in json.dumps(created)
+    assert "sig=token" not in json.dumps(created)
+    assert "user:pass" not in json.dumps(created)
     sent = api.make_api_request.call_args.kwargs["payload"]
     assert sent["credentialDetails"]["credentials"] == {
         "credentialType": "Basic",
@@ -413,9 +449,30 @@ def test_manage_connection_workflows_and_secret_safety(monkeypatch):
         "password": "super-secret-value",
     }
 
+    api.make_api_request.return_value.json.return_value = {"status": "Succeeded"}
+    assert (
+        tools["manage_connection"](action="test", connection_id=cid)["status"]
+        == "error"
+    )
+    assert (
+        tools["manage_connection"](
+            action="create",
+            display_name="NoId",
+            connection_type="Web",
+            creation_method="Web",
+            parameters=[
+                {"name": "url", "dataType": "Text", "value": "https://example.test"}
+            ],
+            credential_type="Anonymous",
+        )["status"]
+        == "error"
+    )
+
     deleted = tools["manage_connection"](action="delete", connection_id=cid)
     assert deleted == {"status": "success", "deleted_connection_id": str(cid)}
-    api.make_api_request.assert_called_with("DELETE", f"connections/{cid}")
+    api.make_api_request.assert_called_with(
+        "DELETE", f"connections/{cid}", wait_for_lro=True
+    )
 
 
 def test_item_schedule_controls():
