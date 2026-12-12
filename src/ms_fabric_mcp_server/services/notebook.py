@@ -957,7 +957,9 @@ class FabricNotebookService:
             return {
                 "status": "success",
                 "message": f"Run details retrieved for job instance {job_instance_id}",
+                "workspace_id": workspace_id,
                 "workspace_name": workspace_name,
+                "job_instance_id": job_instance_id,
                 "notebook_name": notebook_name,
                 "notebook_id": notebook.id,
                 "session": session_details,
@@ -1174,25 +1176,27 @@ class FabricNotebookService:
             f"job instance '{job_instance_id}'"
         )
 
+        if log_type not in ("stdout", "stderr"):
+            return {
+                "status": "error",
+                "message": f"Invalid log_type '{log_type}'. Must be 'stdout' or 'stderr'.",
+            }
+        details = self.get_notebook_run_details(
+            workspace_name, notebook_name, job_instance_id
+        )
+        if details.get("status") != "success":
+            return details
+        return self.driver_logs_for_run(details, log_type, max_lines)
+
+    def driver_logs_for_run(
+        self, exec_details: Dict[str, Any], log_type: str, max_lines: Optional[int]
+    ) -> Dict[str, Any]:
+        """Read logs using the details already resolved for this job."""
+        if log_type not in ("stdout", "stderr"):
+            return {"status": "error", "message": "Expected stdout or stderr."}
         try:
-            # Validate log_type
-            if log_type not in ("stdout", "stderr"):
-                return {
-                    "status": "error",
-                    "message": f"Invalid log_type '{log_type}'. Must be 'stdout' or 'stderr'.",
-                }
-
-            # Resolve workspace ID
-            workspace_id = self.workspace_service.resolve_workspace_id(workspace_name)
-
-            # First, get the run details to find the Livy session and Spark app ID
-            exec_details = self.get_notebook_run_details(
-                workspace_name, notebook_name, job_instance_id
-            )
-
-            if exec_details.get("status") != "success":
-                return exec_details
-
+            workspace_id = exec_details["workspace_id"]
+            job_instance_id = exec_details["job_instance_id"]
             summary = exec_details.get("execution_summary", {})
             livy_id = summary.get("livy_id")
             spark_app_id = summary.get("spark_application_id")
@@ -1256,8 +1260,8 @@ class FabricNotebookService:
             return {
                 "status": "success",
                 "message": f"Successfully retrieved {log_type} logs",
-                "workspace_name": workspace_name,
-                "notebook_name": notebook_name,
+                "workspace_name": exec_details["workspace_name"],
+                "notebook_name": exec_details["notebook_name"],
                 "job_instance_id": job_instance_id,
                 "spark_application_id": spark_app_id,
                 "livy_id": livy_id,

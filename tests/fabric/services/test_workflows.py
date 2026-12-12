@@ -177,7 +177,69 @@ def test_diagnostics_before_session_creation():
     register_engineering_tools(mcp, Mock(), files, notebooks)
     summary = tools["diagnose_notebook_run"]("Lab", "Test", "job", True)["summary"]
     assert summary["failure_reason"]["message"] == "Missing language"
-    notebooks.get_notebook_driver_logs.assert_not_called()
+    notebooks.driver_logs_for_run.assert_not_called()
+
+
+def test_diagnosis_reads_logs_for_the_same_resolved_run():
+    from ms_fabric_mcp_server.tools.engineering_tools import \
+        register_engineering_tools
+    from tests.fabric.tools.utils import capture_tools
+
+    tools, mcp = capture_tools()
+    notebooks = Mock()
+    details = {
+        "status": "success",
+        "execution_summary": {"spark_application_id": "app"},
+    }
+    notebooks.get_notebook_run_details.return_value = details
+    notebooks.driver_logs_for_run.return_value = {
+        "status": "success",
+        "log_content": "trace",
+    }
+    register_engineering_tools(mcp, Mock(), Mock(), notebooks)
+    result = tools["diagnose_notebook_run"]("Lab", "Test", "job", True)
+    assert result["log_tail"] == "trace"
+    notebooks.get_notebook_run_details.assert_called_once_with("Lab", "Test", "job")
+    notebooks.driver_logs_for_run.assert_called_once_with(
+        details, log_type="stdout", max_lines=40
+    )
+
+
+def test_cell_reads_expose_counts_without_output_bodies():
+    from ms_fabric_mcp_server.tools.engineering_tools import \
+        register_engineering_tools
+    from tests.fabric.tools.utils import capture_tools
+
+    tools, mcp = capture_tools()
+    editor = Mock()
+    editor.inspect.return_value = (
+        {
+            "cells": [
+                {"cell_type": "markdown", "source": "Keep"},
+                {
+                    "cell_type": "code",
+                    "source": "x",
+                    "outputs": [{"text": "private"}],
+                    "execution_count": 4,
+                },
+                {
+                    "cell_type": "code",
+                    "source": "y",
+                    "outputs": [],
+                    "execution_count": None,
+                },
+            ]
+        },
+        "version",
+    )
+    register_engineering_tools(mcp, editor, Mock(), Mock())
+    cells = tools["get_notebook_cells"]("ws", "nb")["cells"]
+    assert "output_count" not in cells[0]
+    assert [(c["output_count"], c["execution_count"]) for c in cells[1:]] == [
+        (1, 4),
+        (0, None),
+    ]
+    assert "private" not in json.dumps(cells)
 
 
 def test_notebook_edit_preserves_other_cells_and_metadata():

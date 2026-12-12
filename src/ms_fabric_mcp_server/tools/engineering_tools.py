@@ -147,7 +147,7 @@ def register_engineering_tools(
         count: int = 10,
         include_source: bool = False,
     ) -> dict:
-        """Read up to 50 cells starting at a zero based index, without execution outputs."""
+        """Read up to 50 cells by zero based index. Code cells include saved execution and output counts, never output bodies."""
         if start < 0 or not 1 <= count <= 50:
             raise FabricValidationError(
                 "range", str((start, count)), "Use start >= 0 and count from 1 to 50"
@@ -164,6 +164,14 @@ def register_engineering_tools(
                     "index": i,
                     "type": cell["cell_type"],
                     "characters": len(text),
+                    **(
+                        {
+                            "execution_count": cell.get("execution_count"),
+                            "output_count": len(cell.get("outputs", [])),
+                        }
+                        if cell["cell_type"] == "code"
+                        else {}
+                    ),
                     **({"source": text} if include_source else {}),
                 }
             )
@@ -227,10 +235,8 @@ def register_engineering_tools(
         summary = result["execution_summary"]
         response = {"status": "success", "summary": summary}
         if include_logs and summary.get("spark_application_id"):
-            logs = notebooks.get_notebook_driver_logs(
-                workspace_name,
-                notebook_name,
-                job_instance_id,
+            logs = notebooks.driver_logs_for_run(
+                result,
                 log_type="stdout",
                 max_lines=40,
             )

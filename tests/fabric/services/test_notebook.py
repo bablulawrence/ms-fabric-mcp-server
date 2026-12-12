@@ -911,6 +911,8 @@ class TestFabricNotebookService:
         assert result["status"] == "success"
         assert result["execution_summary"]["failure_reason"] == {"message": "none"}
         assert result["notebook_id"] == "nb-1"
+        assert result["workspace_id"] == "workspace-123"
+        assert result["job_instance_id"] == "job-1"
 
     def test_notebook_run_lookup_and_history_follow_continuation(
         self,
@@ -1108,6 +1110,10 @@ class TestFabricNotebookService:
         notebook_service.get_notebook_run_details = Mock(
             return_value={
                 "status": "success",
+                "workspace_id": "workspace-123",
+                "workspace_name": "Workspace",
+                "notebook_name": "Notebook",
+                "job_instance_id": "job-1",
                 "notebook_id": "nb-1",
                 "execution_summary": {
                     "livy_id": "livy-1",
@@ -1131,6 +1137,7 @@ class TestFabricNotebookService:
         assert result["status"] == "success"
         assert result["truncated"] is True
         assert result["log_content"] == "line2\nline3"
+        mock_workspace_service.resolve_workspace_id.assert_not_called()
 
     def test_get_notebook_driver_logs_invalid_log_type(self, notebook_service):
         """Invalid log_type returns error result."""
@@ -1157,7 +1164,12 @@ class TestFabricNotebookService:
     def test_get_notebook_driver_logs_missing_summary_fields(self, notebook_service):
         """Missing livy or spark app IDs returns error."""
         notebook_service.get_notebook_run_details = Mock(
-            return_value={"status": "success", "execution_summary": {}}
+            return_value={
+                "status": "success",
+                "workspace_id": "workspace-123",
+                "job_instance_id": "job-1",
+                "execution_summary": {},
+            }
         )
 
         result = notebook_service.get_notebook_driver_logs(
@@ -1185,6 +1197,10 @@ class TestFabricNotebookService:
         notebook_service.get_notebook_run_details = Mock(
             return_value={
                 "status": "success",
+                "workspace_id": "workspace-123",
+                "workspace_name": "Workspace",
+                "notebook_name": "Notebook",
+                "job_instance_id": "job-1",
                 "notebook_id": "nb-1",
                 "execution_summary": {
                     "livy_id": "livy-1",
@@ -1219,6 +1235,10 @@ class TestFabricNotebookService:
         notebook_service.get_notebook_run_details = Mock(
             return_value={
                 "status": "success",
+                "workspace_id": "workspace-123",
+                "workspace_name": "Workspace",
+                "notebook_name": "Notebook",
+                "job_instance_id": "job-1",
                 "notebook_id": "nb-1",
                 "execution_summary": {
                     "livy_id": "livy-1",

@@ -1074,7 +1074,7 @@ def register_pipeline_tools(
             Dictionary with status, activity_count, pipeline_name, and activities list.
             Each activity contains: activity_name, activity_type, status, duration_ms,
             start_time, end_time, rows_read (Copy only), rows_written (Copy only),
-            error_message (if failed).
+            error_message and the upstream error_code when supplied for a failed activity.
 
         Example:
             ```python

@@ -1860,6 +1860,20 @@ class TestGetPipelineActivityRuns:
         activity = result["activities"][0]
         assert activity["status"] == "Failed"
         assert activity["error_message"] == "Connection timeout"
+        assert activity["error_code"] == "TIMEOUT"
+
+    def test_activity_failure_code_is_not_inferred(self, pipeline_service):
+        project = pipeline_service._transform_activity_run
+        error = {
+            "message": "Connection timeout",
+            "errorCode": "Upstream",
+            "code": "Other",
+        }
+        assert project({"status": "Failed", "error": error})["error_code"] == "Upstream"
+        assert "error_code" not in project({"status": "Succeeded", "error": error})
+        assert "error_code" not in project(
+            {"status": "Failed", "error": {"message": "Connection timeout"}}
+        )
 
     def test_get_pipeline_activity_runs_empty_workspace_id(self, pipeline_service):
         """Test validation error for empty workspace ID."""

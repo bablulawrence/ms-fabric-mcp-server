@@ -2389,6 +2389,7 @@ class FabricPipelineService:
         """Transform raw API response to curated activity run format."""
         output = raw.get("output") or {}
         error = raw.get("error") or {}
+        code = error.get("errorCode") or error.get("code")
 
         return {
             "activity_name": raw.get("activityName"),
@@ -2400,4 +2401,5 @@ class FabricPipelineService:
             "rows_read": output.get("rowsRead"),
             "rows_written": output.get("rowsCopied"),
             "error_message": error.get("message") if error else None,
+            **({"error_code": code} if code and raw.get("status") == "Failed" else {}),
         }
