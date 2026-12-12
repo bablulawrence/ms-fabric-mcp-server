@@ -349,7 +349,11 @@ def register_semantic_model_tools(
         decode_model_bim: bool = False,
         save_to_path: Optional[str] = None,
     ) -> dict:
-        """Get semantic model definition parts in the requested format."""
+        """Get semantic model definition parts in the requested format.
+
+        For TMSL models, set decode_model_bim=True to return decoded model_bim_json
+        directly without manual Base64 decoding.
+        """
         log_tool_invocation(
             "get_semantic_model_definition",
             workspace_name=workspace_name,
