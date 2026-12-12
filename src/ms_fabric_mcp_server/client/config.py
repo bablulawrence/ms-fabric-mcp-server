@@ -18,6 +18,7 @@ class FabricConfig(BaseModel):
         FABRIC_BASE_URL: Base URL for Fabric API (default: https://api.fabric.microsoft.com/v1)
         FABRIC_SCOPES: OAuth scopes (default: https://api.fabric.microsoft.com/.default)
         FABRIC_API_CALL_TIMEOUT: API call timeout in seconds (default: 30)
+        FABRIC_LRO_WAIT_TIMEOUT: Long running operation polling budget in seconds (default: 300)
         FABRIC_MAX_RETRIES: Maximum retry attempts (default: 3)
         FABRIC_RETRY_BACKOFF: Retry backoff factor (default: 2.0)
         LIVY_API_CALL_TIMEOUT: Livy API timeout in seconds (default: 120)
@@ -45,6 +46,7 @@ class FabricConfig(BaseModel):
     API_CALL_TIMEOUT: int = Field(
         default=30, description="API call timeout in seconds", ge=1
     )
+    LRO_WAIT_TIMEOUT: int = Field(default=300, ge=1)
     MAX_RETRIES: int = Field(
         default=3, description="Maximum number of retry attempts", ge=0
     )
@@ -118,6 +120,7 @@ class FabricConfig(BaseModel):
             ),
             SCOPES=scopes,
             API_CALL_TIMEOUT=int(os.getenv("FABRIC_API_CALL_TIMEOUT", "30")),
+            LRO_WAIT_TIMEOUT=int(os.getenv("FABRIC_LRO_WAIT_TIMEOUT", "300")),
             MAX_RETRIES=int(os.getenv("FABRIC_MAX_RETRIES", "3")),
             RETRY_BACKOFF=float(os.getenv("FABRIC_RETRY_BACKOFF", "2.0")),
             LIVY_API_CALL_TIMEOUT=int(os.getenv("LIVY_API_CALL_TIMEOUT", "120")),

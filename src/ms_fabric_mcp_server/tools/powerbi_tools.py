@@ -45,7 +45,9 @@ def register_powerbi_tools(mcp: "FastMCP", powerbi_service: FabricPowerBIService
         )
 
         logger.info(
-            f"Semantic model refresh completed for workspace '{workspace_name}'"
+            "Semantic model refresh for %s: %s",
+            workspace_name,
+            result.get("refresh_status"),
         )
         return result
 

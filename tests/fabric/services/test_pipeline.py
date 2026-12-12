@@ -2,7 +2,7 @@
 
 import base64
 import json
-from unittest.mock import Mock
+from unittest.mock import DEFAULT, Mock
 
 import pytest
 
@@ -47,6 +47,13 @@ class TestFabricPipelineService:
     @pytest.fixture
     def pipeline_service(self, mock_client, mock_workspace_service, mock_item_service):
         """Create a FabricPipelineService instance with mocked dependencies."""
+
+        def persist_update(method, endpoint, **kwargs):
+            if endpoint.split("?")[0].endswith("/updateDefinition"):
+                mock_item_service.get_item_definition.return_value = kwargs["payload"]
+            return DEFAULT
+
+        mock_client.make_api_request.side_effect = persist_update
         return FabricPipelineService(
             mock_client, mock_workspace_service, mock_item_service
         )
@@ -620,6 +627,18 @@ class TestFabricPipelineService:
         assert payload[1]["path"] == ".platform"
         assert _decode_payload(payload[1]["payload"]) == platform
 
+    def test_pipeline_readback_mismatch(
+        self, pipeline_service, mock_item_service, mock_client
+    ):
+        mock_item_service.get_item_definition.side_effect = [
+            {"definition": {"parts": []}}
+        ]
+        with pytest.raises(FabricError, match="Could not verify"):
+            pipeline_service.update_pipeline_definition(
+                "ws", "pipe", {"properties": {}}
+            )
+        assert mock_client.make_api_request.call_count == 1
+
     def test_update_pipeline_definition_requires_platform_for_metadata(
         self, pipeline_service
     ):
@@ -660,6 +679,12 @@ class TestFabricPipelineService:
         with open(out_file) as f:
             saved = json.load(f)
         assert saved["pipeline_content_json"] == definition_payload
+        reloaded = pipeline_service._load_pipeline_from_file(out_file)
+        pipeline_service.update_pipeline_definition("ws-1", "pipe-1", reloaded)
+        parts = mock_client.make_api_request.call_args.kwargs["payload"]["definition"][
+            "parts"
+        ]
+        assert _decode_payload(parts[0]["payload"]) == definition_payload
 
     def test_get_pipeline_definition_save_to_path_bad_parent(self, pipeline_service):
         with pytest.raises(FabricValidationError):

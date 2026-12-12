@@ -7,7 +7,7 @@ listing workspaces.
 """
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
     from fastmcp import FastMCP
@@ -45,14 +45,17 @@ def register_workspace_tools(mcp: "FastMCP", workspace_service: FabricWorkspaceS
 
     @mcp.tool(title="List Workspaces")
     @handle_tool_errors
-    def list_workspaces() -> dict:
+    def list_workspaces(
+        single_page: bool = False, continuation_token: Optional[str] = None
+    ) -> dict:
         """List all accessible Fabric workspaces.
 
         Returns a list of all workspaces the authenticated user has access to,
         including workspace ID, name, description, type, state, and capacity ID.
 
         Parameters:
-            None
+            single_page: Return one Fabric page with a continuation_token, null at the end.
+            continuation_token: Resume with the next page instead of listing all workspaces.
 
         Returns:
             Dictionary with status, workspace_count, and list of workspaces.
@@ -66,11 +69,18 @@ def register_workspace_tools(mcp: "FastMCP", workspace_service: FabricWorkspaceS
         log_tool_invocation("list_workspaces")
         logger.info("Listing all workspaces")
 
-        workspaces = workspace_service.list_workspaces()
+        paged = single_page or continuation_token is not None
+        if paged:
+            workspaces, next_token = next(
+                workspace_service.iter_workspace_pages(continuation_token)
+            )
+        else:
+            workspaces = workspace_service.list_workspaces()
 
         result = {
             "status": "success",
             "workspace_count": len(workspaces),
+            **({"continuation_token": next_token} if paged else {}),
             "workspaces": [
                 {
                     "id": ws.id,

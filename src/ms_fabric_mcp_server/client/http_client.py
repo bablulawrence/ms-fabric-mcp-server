@@ -4,7 +4,8 @@
 
 import logging
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Iterator, Optional
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import requests
 from azure.identity import DefaultAzureCredential
@@ -14,7 +15,7 @@ from urllib3.util.retry import Retry
 from .config import FabricConfig
 from .exceptions import (FabricAPIError, FabricAuthError, FabricConfigError,
                          FabricConnectionError, FabricError,
-                         FabricRateLimitError)
+                         FabricOperationPendingError, FabricRateLimitError)
 
 # Optional: OpenTelemetry instrumentation
 try:
@@ -83,12 +84,18 @@ class FabricClient:
             total=self.config.MAX_RETRIES,
             backoff_factor=self.config.RETRY_BACKOFF,
             status_forcelist=[429, 500, 502, 503, 504],
-            allowed_methods=["HEAD", "GET", "OPTIONS", "POST", "PUT", "DELETE"],
+            allowed_methods=["HEAD", "GET", "OPTIONS", "PUT", "DELETE"],
+            raise_on_status=False,
         )
 
         adapter = HTTPAdapter(max_retries=retry_strategy)
         self._session.mount("http://", adapter)
         self._session.mount("https://", adapter)
+        # The polling loop owns Retry-After and its deadline, not urllib3.
+        self._session.mount(
+            f"{self.config.BASE_URL.rstrip('/')}/operations/",
+            HTTPAdapter(max_retries=0),
+        )
 
         logger.debug(
             f"HTTP session configured with retry strategy "
@@ -140,7 +147,7 @@ class FabricClient:
         method: str,
         endpoint: str,
         payload: Optional[Dict[str, Any]] = None,
-        timeout: Optional[int] = None,
+        timeout: Optional[float] = None,
         headers: Optional[Dict[str, str]] = None,
         wait_for_lro: bool = False,
     ) -> requests.Response:
@@ -212,6 +219,32 @@ class FabricClient:
                 else response
             )
 
+    def iter_pages(
+        self, endpoint: str, continuation_token: Optional[str] = None
+    ) -> Iterator[tuple[list[dict[str, Any]], Optional[str]]]:
+        """Yield Fabric collection pages without changing the original query filters."""
+        seen = set()
+        separator = "&" if "?" in endpoint else "?"
+        while True:
+            url = endpoint
+            if continuation_token:
+                seen.add(continuation_token)
+                url += separator + urlencode({"continuationToken": continuation_token})
+            page = self.make_api_request("GET", url).json()
+            continuation_token = page.get("continuationToken")
+            if not continuation_token and page.get("continuationUri"):
+                query = parse_qs(urlsplit(page["continuationUri"]).query)
+                if not query.get("continuationToken"):
+                    raise FabricError(
+                        "Fabric continuation URI has no continuation token"
+                    )
+                continuation_token = query["continuationToken"][0]
+            if continuation_token in seen:
+                raise FabricError("Fabric returned a repeated continuation token")
+            yield page["value"], continuation_token
+            if not continuation_token:
+                break
+
     def make_powerbi_request(
         self,
         method: str,
@@ -241,7 +274,7 @@ class FabricClient:
         endpoint: str,
         payload: Optional[Dict[str, Any]],
         headers: Dict[str, str],
-        timeout: int,
+        timeout: float,
         span=None,
     ) -> requests.Response:
         """Execute HTTP request with error handling.
@@ -314,36 +347,69 @@ class FabricClient:
         """Poll Fabric long-running operations until completion."""
         operation_id = initial_response.headers.get("x-ms-operation-id")
         if not operation_id:
-            return initial_response
+            path = urlsplit(initial_response.headers.get("Location", "")).path.rstrip(
+                "/"
+            )
+            if path.rpartition("/")[0].split("/")[-1] == "operations":
+                operation_id = path.rsplit("/", 1)[-1]
+        if not operation_id:
+            raise FabricError(
+                "Fabric accepted the request without an operation ID. Check the item before retrying."
+            )
 
         logger.info("Long running operation started (%s)", operation_id)
         poll_endpoint = f"operations/{operation_id}"
 
+        deadline = time.monotonic() + self.config.LRO_WAIT_TIMEOUT
+        response = initial_response
         while True:
-            poll_response = self.make_api_request("GET", poll_endpoint)
-            status = str(poll_response.json().get("status", ""))
-
+            delay = response.headers.get("Retry-After", "")
+            retry_after = int(delay) if delay.isdigit() else 2
+            if time.monotonic() + retry_after >= deadline:
+                raise FabricOperationPendingError(operation_id, retry_after)
+            time.sleep(retry_after)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise FabricOperationPendingError(operation_id, 0)
+            try:
+                response = self.make_api_request(
+                    "GET",
+                    poll_endpoint,
+                    timeout=min(remaining, self.config.API_CALL_TIMEOUT),
+                )
+            except FabricRateLimitError as exc:
+                raise FabricOperationPendingError(
+                    operation_id, exc.retry_after or 2
+                ) from exc
+            except FabricConnectionError as exc:
+                raise FabricOperationPendingError(operation_id, 2) from exc
+            except FabricAPIError as exc:
+                if exc.status_code >= 500:
+                    raise FabricOperationPendingError(operation_id, 2) from exc
+                raise
+            if response.status_code == 202:
+                continue
+            state = response.json()
+            status = state.get("status")
             if status == "Succeeded":
-                location = poll_response.headers.get("Location")
-                if location:
-                    return self.make_api_request("GET", location)
-
-                logger.warning(
-                    "Long running operation completed without Location header (%s)",
-                    operation_id,
+                if not response.headers.get("Location"):
+                    return response
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise FabricOperationPendingError(operation_id, 0)
+                return self.make_api_request(
+                    "GET",
+                    f"{poll_endpoint}/result",
+                    timeout=min(remaining, self.config.API_CALL_TIMEOUT),
                 )
-                return initial_response
-
-            if status == "Failed":
+            if status in ("Failed", "Canceled", "Cancelled"):
                 raise FabricError(
-                    f"Operation {operation_id} failed: {str(poll_response.json().get('error', ''))}"
+                    f"Operation {operation_id} {status}: {state.get('error', '')}"
                 )
-
-            retry_after = poll_response.headers.get("Retry-After")
-            retry_after_int = (
-                int(retry_after) if retry_after and retry_after.isdigit() else 2
-            )
-            time.sleep(retry_after_int)
+            if status not in ("NotStarted", "Running", "InProgress", "Undefined"):
+                raise FabricError(
+                    f"Operation {operation_id} returned unknown status {status!r}"
+                )
 
     def handle_api_errors(self, response: requests.Response) -> None:
         """Centralized API error handling and custom exceptions.

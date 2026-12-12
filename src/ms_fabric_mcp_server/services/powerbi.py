@@ -5,6 +5,7 @@
 import logging
 import time
 from typing import Any, Dict, Optional
+from urllib.parse import urlsplit
 
 from ms_fabric_mcp_server.client.exceptions import (FabricAPIError,
                                                     FabricError,
@@ -61,20 +62,28 @@ class FabricPowerBIService:
                 f"groups/{workspace_id}/datasets/{semantic_model.id}/refreshes",
                 payload=payload,
             )
-            refresh_id = None
-            try:
-                data = response.json()
+            path = urlsplit(response.headers.get("Location", "")).path.rstrip("/")
+            parent, _, identifier = path.rpartition("/")
+            refresh_id = identifier if parent.endswith("/refreshes") else None
+            refresh_id = refresh_id or response.headers.get("x-ms-request-id")
+            if not refresh_id:
+                try:
+                    data = response.json()
+                except ValueError:
+                    data = None
                 if isinstance(data, dict):
-                    refresh_id = data.get("id") or data.get("requestId")
-            except Exception:
-                data = None
+                    refresh_id = data.get("requestId") or data.get("id")
+            if not refresh_id:
+                raise FabricError(
+                    "Power BI did not return a refresh ID. Check refresh history before retrying."
+                )
 
             return self._wait_for_refresh_completion(
                 workspace_id,
                 semantic_model.id,
-                refresh_id=refresh_id,
+                refresh_id=str(refresh_id),
             )
-        except FabricAPIError:
+        except FabricError:
             raise
         except Exception as exc:
             raise FabricError(f"Failed to refresh semantic model: {exc}")
@@ -112,59 +121,47 @@ class FabricPowerBIService:
         self,
         workspace_id: str,
         dataset_id: str,
-        refresh_id: Optional[str] = None,
+        refresh_id: str,
     ) -> Dict[str, Any]:
-        start_time = time.time()
-        last_seen: Optional[Dict[str, Any]] = None
-
-        while True:
-            if time.time() - start_time > self.refresh_wait_timeout:
-                raise FabricError(
-                    f"Refresh did not complete within {self.refresh_wait_timeout} seconds"
-                )
-
+        deadline = time.monotonic() + self.refresh_wait_timeout
+        while time.monotonic() < deadline:
             response = self.powerbi_client.make_powerbi_request(
                 "GET",
                 f"groups/{workspace_id}/datasets/{dataset_id}/refreshes?$top=5",
             )
             data = response.json() if response is not None else {}
             entries = data.get("value", []) if isinstance(data, dict) else []
-            if entries:
-                if refresh_id:
-                    match = next(
-                        (
-                            entry
-                            for entry in entries
-                            if entry.get("id") == refresh_id
-                            or entry.get("requestId") == refresh_id
-                        ),
-                        None,
-                    )
-                else:
-                    match = entries[0]
+            for entry in entries:
+                if refresh_id not in (entry.get("requestId"), str(entry.get("id", ""))):
+                    continue
+                status = entry.get("status") or entry.get("refreshStatus")
+                if status in {
+                    "Completed",
+                    "Failed",
+                    "Cancelled",
+                    "Canceled",
+                    "Disabled",
+                }:
+                    return {
+                        "refresh_id": refresh_id,
+                        "status": "success" if status == "Completed" else "error",
+                        "refresh_status": status,
+                        "start_time": entry.get("startTime"),
+                        "end_time": entry.get("endTime"),
+                        "service_exception": entry.get("serviceException")
+                        or entry.get("serviceExceptionJson"),
+                        "details": entry,
+                    }
+            time.sleep(
+                min(self.refresh_poll_interval, max(0, deadline - time.monotonic()))
+            )
 
-                if match:
-                    last_seen = match
-                    status = match.get("status") or match.get("refreshStatus")
-                    if status in {"Completed", "Failed", "Cancelled"}:
-                        return {
-                            "refresh_id": match.get("id") or match.get("requestId"),
-                            "status": "success" if status == "Completed" else "error",
-                            "refresh_status": status,
-                            "start_time": match.get("startTime"),
-                            "end_time": match.get("endTime"),
-                            "service_exception": match.get("serviceException"),
-                            "details": match,
-                        }
-
-            time.sleep(self.refresh_poll_interval)
-
-        # fallback
         return {
             "refresh_id": refresh_id,
             "status": "error",
+            "error_code": "REFRESH_TIMEOUT",
             "refresh_status": "Unknown",
-            "details": last_seen,
+            "message": f"Refresh {refresh_id} has no confirmed outcome. Check its status before retrying.",
         }
 
     def _resolve_semantic_model(

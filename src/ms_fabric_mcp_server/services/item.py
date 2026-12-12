@@ -4,7 +4,7 @@
 
 import logging
 import re
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional
 from urllib.parse import urlencode
 
 if TYPE_CHECKING:
@@ -137,6 +137,17 @@ class FabricItemService:
             FabricValidationError: If item_type is invalid
             FabricAPIError: If API request fails
         """
+        pages = self.iter_item_pages(workspace_id, item_type, root_folder_id, recursive)
+        return [item for page, _ in pages for item in page]
+
+    def iter_item_pages(
+        self,
+        workspace_id: str,
+        item_type: Optional[str] = None,
+        root_folder_id: Optional[str] = None,
+        recursive: bool = True,
+        continuation_token: Optional[str] = None,
+    ) -> Iterator[tuple[list[FabricItem], Optional[str]]]:
         if item_type:
             self._validate_item_type(item_type)
         if root_folder_id is not None and not str(root_folder_id).strip():
@@ -163,35 +174,22 @@ class FabricItemService:
             if params:
                 endpoint = f"{endpoint}?{urlencode(params)}"
 
-            response = self.client.make_api_request("GET", endpoint)
-            items_data = response.json().get("value", [])
-
-            # Convert to FabricItem objects
-            items = []
-            for item_data in items_data:
-                item = FabricItem(
-                    id=item_data["id"],
-                    display_name=item_data["displayName"],
-                    type=item_data["type"],
-                    workspace_id=workspace_id,
-                    description=item_data.get("description"),
-                    folder_id=item_data.get("folderId"),
-                    created_date=item_data.get("createdDate"),
-                    modified_date=item_data.get("modifiedDate"),
-                )
-                items.append(item)
-
-            logger.info(
-                f"Successfully fetched {len(items)} items from workspace {workspace_id}"
-            )
-            return items
-
-        except FabricAPIError:
-            # Re-raise API errors
-            raise
-        except Exception as exc:
-            logger.error(f"Unexpected error fetching items: {exc}")
-            raise FabricError(f"Failed to fetch items: {exc}")
+            for rows, token in self.client.iter_pages(endpoint, continuation_token):
+                yield [
+                    FabricItem(
+                        id=row["id"],
+                        display_name=row["displayName"],
+                        type=row["type"],
+                        workspace_id=workspace_id,
+                        description=row.get("description"),
+                        folder_id=row.get("folderId"),
+                        created_date=row.get("createdDate"),
+                        modified_date=row.get("modifiedDate"),
+                    )
+                    for row in rows
+                ], token
+        except (KeyError, TypeError, ValueError) as exc:
+            raise FabricError(f"Failed to fetch items: {exc}") from exc
 
     def list_folders(
         self,
@@ -215,26 +213,9 @@ class FabricItemService:
         if params:
             endpoint = f"{endpoint}?{urlencode(params)}"
 
-        folders: List[Dict[str, Any]] = []
-        continuation_token: Optional[str] = None
-
-        while True:
-            request_endpoint = endpoint
-            if continuation_token:
-                joiner = "&" if "?" in endpoint else "?"
-                request_endpoint = (
-                    f"{endpoint}{joiner}continuationToken={continuation_token}"
-                )
-
-            response = self.client.make_api_request("GET", request_endpoint)
-            response_data = response.json()
-            folders.extend(response_data.get("value", []))
-            continuation_token = response_data.get("continuationToken")
-
-            if not continuation_token:
-                break
-
-        return folders
+        return [
+            folder for page, _ in self.client.iter_pages(endpoint) for folder in page
+        ]
 
     def create_folder(
         self,
@@ -399,14 +380,10 @@ class FabricItemService:
 
         logger.debug(f"Looking up {item_type} '{name}' in workspace {workspace_id}")
 
-        # Fetch items of this type
-        items = self.list_items(workspace_id, item_type)
-
-        # Find item by name
-        for item in items:
-            if item.display_name == name:
-                logger.info(f"Found {item_type} '{name}' with ID: {item.id}")
-                return item
+        for items, _ in self.iter_item_pages(workspace_id, item_type):
+            for item in items:
+                if item.display_name == name:
+                    return item
 
         # Not found
         logger.warning(f"{item_type} '{name}' not found in workspace {workspace_id}")

@@ -3,7 +3,7 @@
 """Service for Microsoft Fabric workspace operations."""
 
 import logging
-from typing import List, Optional
+from typing import Iterator, List, Optional
 
 from ..client.exceptions import (FabricAPIError, FabricError,
                                  FabricWorkspaceNotFoundError)
@@ -62,34 +62,26 @@ class FabricWorkspaceService:
             FabricAPIError: If API request fails
             FabricError: For other errors
         """
-        logger.info("Fetching workspace list from Fabric API")
+        return [ws for page, _ in self.iter_workspace_pages() for ws in page]
 
+    def iter_workspace_pages(
+        self, continuation_token: Optional[str] = None
+    ) -> Iterator[tuple[list[FabricWorkspace], Optional[str]]]:
         try:
-            response = self.client.make_api_request("GET", "workspaces")
-            workspace_data = response.json().get("value", [])
-
-            # Convert to FabricWorkspace objects
-            workspaces = []
-            for ws_data in workspace_data:
-                workspace = FabricWorkspace(
-                    id=ws_data["id"],
-                    display_name=ws_data["displayName"],
-                    description=ws_data.get("description"),
-                    type=ws_data.get("type", "Workspace"),
-                    state=ws_data.get("state"),
-                    capacity_id=ws_data.get("capacityId"),
-                )
-                workspaces.append(workspace)
-
-            logger.info(f"Successfully fetched {len(workspaces)} workspaces")
-            return workspaces
-
-        except FabricAPIError:
-            # Re-raise API errors
-            raise
-        except Exception as exc:
-            logger.error(f"Unexpected error fetching workspaces: {exc}")
-            raise FabricError(f"Failed to fetch workspaces: {exc}")
+            for rows, token in self.client.iter_pages("workspaces", continuation_token):
+                yield [
+                    FabricWorkspace(
+                        id=row["id"],
+                        display_name=row["displayName"],
+                        description=row.get("description"),
+                        type=row.get("type", "Workspace"),
+                        state=row.get("state"),
+                        capacity_id=row.get("capacityId"),
+                    )
+                    for row in rows
+                ], token
+        except (KeyError, TypeError, ValueError) as exc:
+            raise FabricError(f"Failed to fetch workspaces: {exc}") from exc
 
     def get_workspace_by_name(self, name: str) -> FabricWorkspace:
         """Find workspace by display name.
@@ -106,14 +98,10 @@ class FabricWorkspaceService:
         """
         logger.debug(f"Looking up workspace by name: '{name}'")
 
-        # Fetch workspace list
-        workspaces = self.list_workspaces()
-
-        # Find workspace by name
-        for workspace in workspaces:
-            if workspace.display_name == name:
-                logger.info(f"Found workspace '{name}' with ID: {workspace.id}")
-                return workspace
+        for workspaces, _ in self.iter_workspace_pages():
+            for workspace in workspaces:
+                if workspace.display_name == name:
+                    return workspace
 
         # Not found
         logger.warning(f"Workspace '{name}' not found")

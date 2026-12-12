@@ -888,6 +888,38 @@ class TestFabricNotebookService:
         assert result["execution_summary"]["failure_reason"] == {"message": "none"}
         assert result["notebook_id"] == "nb-1"
 
+    def test_notebook_run_lookup_and_history_follow_continuation(
+        self,
+        notebook_service,
+        mock_item_service,
+        mock_fabric_client,
+        mock_workspace_service,
+    ):
+        mock_workspace_service.resolve_workspace_id.return_value = "ws"
+        mock_item_service.get_item_by_name.return_value.id = "nb"
+        pages = [
+            _make_response(
+                200,
+                {"value": [{"jobInstanceId": "first"}], "continuationToken": "next"},
+            ),
+            _make_response(
+                200, {"value": [{"jobInstanceId": "second", "livyId": "2"}]}
+            ),
+        ]
+        mock_fabric_client.make_api_request.side_effect = [
+            *pages,
+            _make_response(200, {"livyId": "2"}),
+            _make_response(),
+            *pages,
+        ]
+        details = notebook_service.get_notebook_run_details("Lab", "Test", "second")
+        assert details["execution_summary"]["livy_id"] == "2"
+        history = notebook_service.list_notebook_runs("Lab", "Test")
+        assert [run["job_instance_id"] for run in history["sessions"]] == [
+            "first",
+            "second",
+        ]
+
     def test_get_notebook_run_details_no_session(
         self,
         notebook_service,

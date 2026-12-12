@@ -67,6 +67,8 @@ def register_item_tools(
         root_folder_id: Optional[str] = None,
         root_folder_path: Optional[str] = None,
         recursive: bool = True,
+        single_page: bool = False,
+        continuation_token: Optional[str] = None,
     ) -> dict:
         """List all items in a Fabric workspace, optionally filtered by type.
 
@@ -83,6 +85,8 @@ def register_item_tools(
             root_folder_path: Optional folder path to scope the listing (e.g., "team/etl").
                               Defaults to the workspace root when omitted.
             recursive: Whether to include items in subfolders (default True).
+            single_page: Return one Fabric page with a continuation_token, null at the end.
+            continuation_token: Resume with the next page using the same filters.
 
         Returns:
             Dictionary with status, workspace_name, item_type_filter, item_count,
@@ -126,19 +130,31 @@ def register_item_tools(
                 workspace_id, root_folder_path, create_missing=False
             )
 
-        # Get items
-        items = item_service.list_items(
-            workspace_id,
-            item_type,
-            root_folder_id=root_folder_id,
-            recursive=recursive,
-        )
+        paged = single_page or continuation_token is not None
+        if paged:
+            items, next_token = next(
+                item_service.iter_item_pages(
+                    workspace_id,
+                    item_type,
+                    root_folder_id,
+                    recursive,
+                    continuation_token,
+                )
+            )
+        else:
+            items = item_service.list_items(
+                workspace_id,
+                item_type,
+                root_folder_id=root_folder_id,
+                recursive=recursive,
+            )
 
         result = {
             "status": "success",
             "workspace_name": workspace_name,
             "item_type_filter": item_type,
             "item_count": len(items),
+            **({"continuation_token": next_token} if paged else {}),
             "items": [
                 {
                     "id": item.id,

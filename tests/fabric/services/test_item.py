@@ -83,6 +83,25 @@ class TestFabricItemService:
             "workspaces/ws-1/items?type=Notebook&rootFolderId=folder-1&recursive=false",
         )
 
+    def test_paged_items_keep_filters(self, item_service, mock_fabric_client):
+        mock_fabric_client.make_api_request.side_effect = [
+            MockResponseFactory.success({"value": [], "continuationToken": "a+b"}),
+            MockResponseFactory.success(FabricDataFactory.item_list(1, "Notebook")),
+        ]
+        items = item_service.list_items("ws-1", "Notebook", "f", recursive=False)
+        assert len(items) == 1
+        mock_fabric_client.make_api_request.assert_called_with(
+            "GET",
+            "workspaces/ws-1/items?type=Notebook&rootFolderId=f&recursive=false&continuationToken=a%2Bb",
+        )
+
+    def test_repeated_token_does_not_loop(self, item_service, mock_fabric_client):
+        mock_fabric_client.make_api_request.side_effect = [
+            MockResponseFactory.success({"value": [], "continuationToken": "same"})
+        ] * 2
+        with pytest.raises(FabricError, match="repeated continuation"):
+            item_service.list_items("ws")
+
     def test_list_items_invalid_type(self, item_service):
         """Invalid type filter raises validation error."""
         with pytest.raises(FabricValidationError):

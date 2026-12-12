@@ -222,6 +222,78 @@ class TestFabricClient:
         call_args = client._session.request.call_args
         assert call_args.kwargs["url"] == absolute_url
 
+    @patch("ms_fabric_mcp_server.client.http_client.time.sleep")
+    def test_pipeline_edit_waits_for_failure_without_replaying(
+        self, sleep, mock_fabric_config, mock_requests_response
+    ):
+        from ms_fabric_mcp_server.client.exceptions import FabricError
+        from ms_fabric_mcp_server.client.http_client import FabricClient
+        from ms_fabric_mcp_server.services.pipeline import \
+            FabricPipelineService
+
+        with patch("ms_fabric_mcp_server.client.http_client.DefaultAzureCredential"):
+            client = FabricClient(mock_fabric_config)
+        accepted = mock_requests_response(202)
+        accepted.headers = {"x-ms-operation-id": "op", "Retry-After": "5"}
+        client._session.request = Mock(
+            side_effect=[
+                accepted,
+                mock_requests_response(
+                    200, {"status": "Failed", "error": "invalid activity"}
+                ),
+            ]
+        )
+        with pytest.raises(FabricError, match="op.*invalid activity"):
+            FabricPipelineService(client, Mock(), Mock())._update_pipeline_definition(
+                "ws", "pipe", {}
+            )
+        sleep.assert_called_once_with(5)
+        assert [c.kwargs["method"] for c in client._session.request.call_args_list] == [
+            "POST",
+            "GET",
+        ]
+
+    @patch("ms_fabric_mcp_server.client.http_client.time.sleep")
+    def test_lro_location_only_and_result(
+        self, sleep, mock_fabric_client, mock_requests_response
+    ):
+        accepted = mock_requests_response(202)
+        accepted.headers = {
+            "Location": "https://api.fabric.microsoft.com/v1/operations/job",
+            "Retry-After": "1",
+        }
+        completed = mock_requests_response(200, {"status": "Succeeded"})
+        completed.headers = {
+            "Location": "https://api.fabric.microsoft.com/v1/operations/job/result"
+        }
+        result = mock_requests_response(200, {"id": "item"})
+        mock_fabric_client.make_api_request.side_effect = [completed, result]
+        assert mock_fabric_client._handle_lro_response(accepted) is result
+        assert [
+            c.args[1] for c in mock_fabric_client.make_api_request.call_args_list
+        ] == ["operations/job", "operations/job/result"]
+        sleep.assert_called_once_with(1)
+
+    @patch("ms_fabric_mcp_server.client.http_client.time.sleep")
+    def test_lro_stops_before_late_poll(
+        self, sleep, mock_fabric_client, mock_requests_response
+    ):
+        from ms_fabric_mcp_server.client.exceptions import FabricError
+
+        mock_fabric_client.config.LRO_WAIT_TIMEOUT = 10
+        accepted = mock_requests_response(202)
+        accepted.headers = {"x-ms-operation-id": "op-42", "Retry-After": "2"}
+        running = mock_requests_response(200, {"status": "Running"})
+        running.headers = {"Retry-After": "60"}
+        mock_fabric_client.make_api_request.side_effect = [
+            running,
+            mock_requests_response(200, {"status": "Succeeded"}),
+        ]
+        with pytest.raises(FabricError, match="op-42") as exc:
+            mock_fabric_client._handle_lro_response(accepted)
+        assert exc.value.operation_id == "op-42"
+        sleep.assert_called_once_with(2)
+
 
 @pytest.mark.unit
 class TestFabricClientExports:

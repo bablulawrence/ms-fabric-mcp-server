@@ -434,14 +434,14 @@ def register_semantic_model_tools(
 
         if definition is not None and definition_file_path is not None:
             return format_error_response(
-                "VALIDATION_ERROR",
                 "Provide either definition or definition_file_path, not both.",
+                "VALIDATION_ERROR",
             )
 
         if definition is None and definition_file_path is None:
             return format_error_response(
-                "VALIDATION_ERROR",
                 "Provide either definition or definition_file_path.",
+                "VALIDATION_ERROR",
             )
 
         if definition_file_path is not None:

@@ -61,6 +61,19 @@ class FabricAPIError(FabricError):
         self.response_body = response_body
 
 
+class FabricOperationPendingError(FabricAPIError):
+    """Fabric accepted the operation but the client could not confirm completion."""
+
+    def __init__(self, operation_id: str, retry_after: int):
+        super().__init__(
+            202,
+            f"Completion of operation {operation_id} is unconfirmed. "
+            f"Check operations/{operation_id} before submitting another write.",
+        )
+        self.operation_id = operation_id
+        self.retry_after = retry_after
+
+
 class FabricValidationError(FabricError):
     """Validation errors for input parameters."""
 
@@ -131,6 +144,7 @@ __all__ = [
     "FabricWorkspaceNotFoundError",
     "FabricJobTimeoutError",
     "FabricAPIError",
+    "FabricOperationPendingError",
     "FabricValidationError",
     "FabricConfigError",
     "FabricConnectionError",

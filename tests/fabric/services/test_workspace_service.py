@@ -29,6 +29,29 @@ class TestFabricWorkspaceService:
         assert len(workspaces) == 3
         mock_fabric_client.make_api_request.assert_called_once()
 
+    def test_workspace_lookup_follows_empty_page_and_stops_at_match(
+        self, mock_fabric_client
+    ):
+        from ms_fabric_mcp_server.services.workspace import \
+            FabricWorkspaceService
+
+        mock_fabric_client.make_api_request.side_effect = [
+            MockResponseFactory.success({"value": [], "continuationToken": "a+b/="}),
+            MockResponseFactory.success(
+                {
+                    "value": [{"id": "ws-2", "displayName": "Target"}],
+                    "continuationToken": "unused",
+                }
+            ),
+        ]
+        assert (
+            FabricWorkspaceService(mock_fabric_client).resolve_workspace_id("Target")
+            == "ws-2"
+        )
+        mock_fabric_client.make_api_request.assert_called_with(
+            "GET", "workspaces?continuationToken=a%2Bb%2F%3D"
+        )
+
     def test_list_workspaces_api_error(self, mock_fabric_client):
         """API errors propagate."""
         from ms_fabric_mcp_server.services.workspace import \

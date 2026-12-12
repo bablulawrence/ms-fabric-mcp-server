@@ -179,6 +179,7 @@ Environment variables (all optional with sensible defaults):
 | `FABRIC_BASE_URL` | `https://api.fabric.microsoft.com/v1` | Fabric API base URL |
 | `FABRIC_SCOPES` | `https://api.fabric.microsoft.com/.default` | OAuth scopes |
 | `FABRIC_API_CALL_TIMEOUT` | `30` | API timeout (seconds) |
+| `FABRIC_LRO_WAIT_TIMEOUT` | `300` | Polling budget in seconds for the shared Fabric operation client |
 | `FABRIC_MAX_RETRIES` | `3` | Max retry attempts |
 | `FABRIC_RETRY_BACKOFF` | `2.0` | Backoff factor |
 | `LIVY_API_CALL_TIMEOUT` | `120` | Livy timeout (seconds) |
@@ -193,7 +194,7 @@ Copy `.env.example` to `.env` and customize as needed.
 
 ## Available Tools
 
-The server provides **57 core tools**, with **3 additional SQL tools** when installed with `[sql]` extras (60 total).
+The server provides **58 core tools** and **3 optional SQL tools** (61 total). Use `tools/list` to check what your installation exposes.
 
 | Tool Group | Count | Tools |
 |------------|-------|-------|
@@ -205,9 +206,17 @@ The server provides **57 core tools**, with **3 additional SQL tools** when inst
 | **Livy** | 8 | `livy_create_session`, `livy_list_sessions`, `livy_get_session_status`, `livy_close_session`, `livy_run_statement`, `livy_get_statement_status`, `livy_cancel_statement`, `livy_get_session_log` |
 | **Pipeline** | 11 | `create_pipeline`, `add_copy_activity_to_pipeline`, `add_notebook_activity_to_pipeline`, `add_dataflow_activity_to_pipeline`, `add_activity_to_pipeline`, `delete_activity_from_pipeline`, `remove_activity_dependency`, `add_activity_dependency`, `get_pipeline_definition`, `update_pipeline_definition`, `get_pipeline_activity_runs` |
 | **Dataflow** | 3 | `create_dataflow`, `get_dataflow_definition`, `run_dataflow` |
-| **Semantic Model** | 9 | `create_semantic_model`, `add_table_to_semantic_model`, `add_relationship_to_semantic_model`, `get_semantic_model_details`, `get_semantic_model_definition`, `add_measures_to_semantic_model`, `delete_measures_from_semantic_model`, `delete_table_from_semantic_model`, `delete_relationship_from_semantic_model` |
+| **Semantic Model** | 10 | `create_semantic_model`, `add_table_to_semantic_model`, `add_relationship_to_semantic_model`, `get_semantic_model_details`, `get_semantic_model_definition`, `update_semantic_model_definition`, `add_measures_to_semantic_model`, `delete_measures_from_semantic_model`, `delete_table_from_semantic_model`, `delete_relationship_from_semantic_model` |
 | **Power BI** | 2 | `refresh_semantic_model`, `execute_dax_query` |
 | **SQL** *(optional)* | 3 | `get_sql_endpoint`, `execute_sql_query`, `execute_sql_statement` |
+
+### Discovery and operation results
+
+`list_workspaces`, `list_items` and `list_notebook_runs` follow all Fabric pages by default. Set `single_page=true` to fetch one page. Pass the returned `continuation_token` with the same filters to fetch the next page. Stop when the token is null, even if an earlier page was empty. Counts refer to the current page in this mode. The notebook `limit` option is only for unpaged calls.
+
+Tool failures set MCP `isError`. Clients that raise on errors should catch the tool exception or request the full result. Recent FastMCP versions also return structured error details. Older versions may return the details as JSON text.
+
+An `OPERATION_PENDING` error means the client could not confirm completion. Wait at least `retry_after` seconds, then check `GET /v1/operations/{operation_id}` in the Fabric REST API. Do not resubmit the write while the outcome is unknown. Pipeline updates read back the saved content. If verification fails, inspect the current definition before making another edit.
 
 ### SQL Tools (Optional)
 
@@ -224,7 +233,7 @@ sudo apt-get update
 sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18  # or msodbcsql17
 ```
 
-If `pyodbc` is not available, the server starts with 57 tools (SQL tools disabled).
+If `pyodbc` is not available, the server starts without the SQL tools.
 
 ## Development
 

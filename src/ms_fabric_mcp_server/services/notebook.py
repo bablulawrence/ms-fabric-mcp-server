@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Union
 
 from ..client.exceptions import (FabricAPIError, FabricError,
                                  FabricItemNotFoundError,
+                                 FabricOperationPendingError,
                                  FabricValidationError)
 from ..client.http_client import FabricClient
 from ..models.item import FabricItem
@@ -579,6 +580,7 @@ class FabricNotebookService:
                 "POST",
                 f"workspaces/{workspace_id}/items/{notebook.id}/updateDefinition",
                 payload=update_payload,
+                wait_for_lro=True,
             )
 
             logger.info(
@@ -592,6 +594,8 @@ class FabricNotebookService:
                 workspace_id=workspace_id,
             )
 
+        except FabricOperationPendingError:
+            raise
         except (FabricItemNotFoundError, FabricValidationError, FabricAPIError) as exc:
             logger.error(f"Notebook update failed: {exc}")
             return UpdateNotebookResult(status="error", message=str(exc))
@@ -923,25 +927,21 @@ class FabricNotebookService:
                 job_instance_id=job_instance_id,
             )
 
-            # List Livy sessions for the notebook
-            response = self.client.make_api_request(
-                "GET", f"workspaces/{workspace_id}/notebooks/{notebook.id}/livySessions"
-            )
-
-            sessions = response.json().get("value", [])
-
-            # Find the session matching the job instance ID
-            matching_session = None
-            for session in sessions:
-                if session.get("jobInstanceId") == job_instance_id:
-                    matching_session = session
+            endpoint = f"workspaces/{workspace_id}/notebooks/{notebook.id}/livySessions"
+            available_sessions = 0
+            for sessions, _ in self.client.iter_pages(endpoint):
+                available_sessions += len(sessions)
+                matching_session = next(
+                    (s for s in sessions if s.get("jobInstanceId") == job_instance_id),
+                    None,
+                )
+                if matching_session:
                     break
-
-            if not matching_session:
+            else:
                 return {
                     "status": "error",
                     "message": f"No Livy session found for job instance ID: {job_instance_id}",
-                    "available_sessions": len(sessions),
+                    "available_sessions": available_sessions,
                 }
 
             # Get detailed session info
@@ -1053,7 +1053,12 @@ class FabricNotebookService:
             raise original_exc
 
     def list_notebook_runs(
-        self, workspace_name: str, notebook_name: str, limit: Optional[int] = None
+        self,
+        workspace_name: str,
+        notebook_name: str,
+        limit: Optional[int] = None,
+        single_page: bool = False,
+        continuation_token: Optional[str] = None,
     ) -> Dict[str, Any]:
         """List all Livy sessions (run history) for a notebook.
 
@@ -1085,6 +1090,11 @@ class FabricNotebookService:
                     print(f"{session['job_instance_id']}: {session['state']}")
             ```
         """
+        paged = single_page or continuation_token is not None
+        if paged and limit is not None:
+            raise FabricValidationError(
+                "limit", str(limit), "Use either limit or page controls, not both."
+            )
         logger.info(
             f"Listing runs for notebook '{notebook_name}' "
             f"in workspace '{workspace_name}'"
@@ -1099,12 +1109,12 @@ class FabricNotebookService:
                 workspace_id, notebook_name, "Notebook"
             )
 
-            # List Livy sessions for the notebook
-            response = self.client.make_api_request(
-                "GET", f"workspaces/{workspace_id}/notebooks/{notebook.id}/livySessions"
-            )
-
-            sessions = response.json().get("value", [])
+            endpoint = f"workspaces/{workspace_id}/notebooks/{notebook.id}/livySessions"
+            pages = self.client.iter_pages(endpoint, continuation_token)
+            if paged:
+                sessions, next_token = next(pages)
+            else:
+                sessions = [session for page, _ in pages for session in page]
 
             # Build session summaries
             session_summaries = []
@@ -1140,6 +1150,7 @@ class FabricNotebookService:
                 "notebook_id": notebook.id,
                 "sessions": session_summaries,
                 "total_count": len(sessions),
+                **({"continuation_token": next_token} if paged else {}),
             }
 
         except FabricItemNotFoundError as exc:

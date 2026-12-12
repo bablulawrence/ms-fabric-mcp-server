@@ -6,15 +6,21 @@ This module provides common utilities used across all Fabric MCP tools
 including error handling, response formatting, and logging helpers.
 """
 
+import json
 import logging
 from functools import wraps
 from typing import Any, Callable, Dict
 
+from fastmcp import tools
+from fastmcp.exceptions import ToolError
+from mcp.server.lowlevel.server import request_ctx
+
 from ..client.exceptions import (FabricAPIError, FabricAuthError,
                                  FabricConnectionError, FabricError,
                                  FabricItemNotFoundError, FabricLivyError,
-                                 FabricLivyTimeoutError, FabricRateLimitError,
-                                 FabricValidationError,
+                                 FabricLivyTimeoutError,
+                                 FabricOperationPendingError,
+                                 FabricRateLimitError, FabricValidationError,
                                  FabricWorkspaceNotFoundError)
 
 logger = logging.getLogger(__name__)
@@ -27,6 +33,7 @@ _ERROR_CODE_MAP = {
     FabricAuthError: "AUTH_ERROR",
     FabricConnectionError: "CONNECTION_ERROR",
     FabricRateLimitError: "RATE_LIMIT",
+    FabricOperationPendingError: "OPERATION_PENDING",
     FabricLivyTimeoutError: "LIVY_TIMEOUT",
     FabricLivyError: "LIVY_ERROR",
     FabricAPIError: "API_ERROR",
@@ -66,20 +73,33 @@ def handle_tool_errors(tool_func: Callable) -> Callable:
     """
 
     @wraps(tool_func)
-    def wrapper(*args, **kwargs) -> Dict[str, Any]:
+    def wrapper(*args, **kwargs) -> Any:
         try:
-            return tool_func(*args, **kwargs)
+            response = tool_func(*args, **kwargs)
         except Exception as exc:
             error_code = _error_code_for(exc)
             logger.error(f"Error in {tool_func.__name__}: {exc}", exc_info=True)
-            response: Dict[str, Any] = {
+            response = {
                 "status": "error",
                 "error_code": error_code,
                 "message": str(exc),
             }
             if isinstance(exc, FabricAPIError) and exc.status_code:
                 response["status_code"] = exc.status_code
-            return response
+            if isinstance(exc, FabricOperationPendingError):
+                response["operation_id"] = exc.operation_id
+                response["retry_after"] = exc.retry_after
+        if (
+            isinstance(response, dict)
+            and response.get("status") == "error"
+            and request_ctx.get(None) is not None
+        ):
+            # Older FastMCP versions can only signal errors via ToolError.
+            result_type = getattr(tools, "ToolResult", None)
+            if result_type and "is_error" in getattr(result_type, "model_fields", {}):
+                return result_type(structured_content=response, is_error=True)
+            raise ToolError(json.dumps(response, default=str))
+        return response
 
     return wrapper
 

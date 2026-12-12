@@ -4,13 +4,15 @@ from unittest.mock import Mock
 
 import pytest
 
-from ms_fabric_mcp_server.client.exceptions import FabricValidationError
+from ms_fabric_mcp_server.client.exceptions import (FabricError,
+                                                    FabricValidationError)
 from ms_fabric_mcp_server.models.item import FabricItem
 from ms_fabric_mcp_server.services.powerbi import FabricPowerBIService
 
 
-def _make_response(payload):
+def _make_response(payload, headers=None):
     response = Mock()
+    response.headers = headers or {}
     response.json.return_value = payload
     return response
 
@@ -31,7 +33,7 @@ class TestFabricPowerBIService:
         )
 
         powerbi_client.make_powerbi_request.side_effect = [
-            _make_response({}),
+            _make_response({"id": "r-1"}),
             _make_response(
                 {
                     "value": [
@@ -63,6 +65,40 @@ class TestFabricPowerBIService:
 
         assert result["status"] == "success"
         assert result["refresh_status"] == "Completed"
+
+    @pytest.mark.parametrize(
+        "headers",
+        [
+            {"x-ms-request-id": "new"},
+            {"Location": "https://api.powerbi.com/groups/ws/datasets/sm/refreshes/new"},
+        ],
+    )
+    def test_refresh_ignores_previous_completion(self, headers):
+        client = Mock()
+        accepted = _make_response(None, headers)
+        accepted.json.side_effect = ValueError("Empty response")
+        client.make_powerbi_request.side_effect = [
+            accepted,
+            _make_response({"value": [{"requestId": "old", "status": "Completed"}]}),
+            _make_response(
+                {"value": [{"id": 42, "requestId": "new", "status": "Failed"}]}
+            ),
+        ]
+        service = FabricPowerBIService(client, Mock(), Mock(), refresh_poll_interval=0)
+        result = service.refresh_semantic_model("Lab", "Sales")
+        assert result["refresh_id"] == "new"
+        assert result["status"] == "error"
+
+    def test_refresh_without_id_does_not_guess(self):
+        client = Mock()
+        client.make_powerbi_request.side_effect = [
+            _make_response({}),
+            _make_response({"value": [{"requestId": "old", "status": "Completed"}]}),
+        ]
+        service = FabricPowerBIService(client, Mock(), Mock())
+        with pytest.raises(FabricError, match="refresh ID"):
+            service.refresh_semantic_model("Lab", "Sales")
+        assert client.make_powerbi_request.call_count == 1
 
     def test_execute_dax_query_success(self):
         powerbi_client = Mock()

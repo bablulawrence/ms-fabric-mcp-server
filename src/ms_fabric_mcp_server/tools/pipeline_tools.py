@@ -107,8 +107,8 @@ def register_pipeline_tools(
 
         if pipeline_content_json is not None and pipeline_file_path is not None:
             return format_error_response(
-                "VALIDATION_ERROR",
                 "Provide either pipeline_content_json or pipeline_file_path, not both.",
+                "VALIDATION_ERROR",
             )
 
         if pipeline_file_path is not None:
@@ -802,14 +802,14 @@ def register_pipeline_tools(
 
         if pipeline_content_json is not None and pipeline_file_path is not None:
             return format_error_response(
-                "VALIDATION_ERROR",
                 "Provide either pipeline_content_json or pipeline_file_path, not both.",
+                "VALIDATION_ERROR",
             )
 
         if pipeline_content_json is None and pipeline_file_path is None:
             return format_error_response(
-                "VALIDATION_ERROR",
                 "Provide either pipeline_content_json or pipeline_file_path.",
+                "VALIDATION_ERROR",
             )
 
         if pipeline_file_path is not None:

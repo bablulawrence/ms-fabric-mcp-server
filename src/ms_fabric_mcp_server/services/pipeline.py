@@ -99,6 +99,9 @@ class FabricPipelineService:
                 file_path,
                 f"Cannot read file: {exc}",
             )
+        if isinstance(content, dict) and "pipeline_content_json" in content:
+            # Saved exports wrap the content and keep .platform metadata separate.
+            content = content["pipeline_content_json"]
         if not isinstance(content, dict) or not content:
             raise FabricValidationError(
                 "pipeline_file_path",
@@ -1046,6 +1049,9 @@ class FabricPipelineService:
                 payload=payload,
                 wait_for_lro=True,
             )
+            self._verify_pipeline_content(
+                workspace_id, pipeline_id, pipeline_content_json
+            )
 
         except FabricValidationError:
             raise
@@ -1383,26 +1389,8 @@ class FabricPipelineService:
 
             existing_definition["properties"]["activities"].append(copy_activity)
 
-            # Encode updated definition
-            encoded_definition = self._encode_definition(existing_definition)
-
-            # Update the pipeline using updateDefinition endpoint
-            update_payload = {
-                "definition": {
-                    "parts": [
-                        {
-                            "path": "pipeline-content.json",
-                            "payload": encoded_definition,
-                            "payloadType": "InlineBase64",
-                        }
-                    ]
-                }
-            }
-
-            self.client.make_api_request(
-                "POST",
-                f"workspaces/{workspace_id}/items/{pipeline.id}/updateDefinition",
-                payload=update_payload,
+            self._update_pipeline_definition(
+                workspace_id, pipeline.id, existing_definition
             )
 
             logger.info(
@@ -1746,26 +1734,8 @@ class FabricPipelineService:
             # Append the activity from JSON
             existing_definition["properties"]["activities"].append(activity_json)
 
-            # Encode updated definition
-            encoded_definition = self._encode_definition(existing_definition)
-
-            # Update the pipeline using updateDefinition endpoint
-            update_payload = {
-                "definition": {
-                    "parts": [
-                        {
-                            "path": "pipeline-content.json",
-                            "payload": encoded_definition,
-                            "payloadType": "InlineBase64",
-                        }
-                    ]
-                }
-            }
-
-            self.client.make_api_request(
-                "POST",
-                f"workspaces/{workspace_id}/items/{pipeline.id}/updateDefinition",
-                payload=update_payload,
+            self._update_pipeline_definition(
+                workspace_id, pipeline.id, existing_definition
             )
 
             logger.info(
@@ -2262,6 +2232,22 @@ class FabricPipelineService:
             "POST",
             f"workspaces/{workspace_id}/items/{pipeline_id}/updateDefinition",
             payload=update_payload,
+            wait_for_lro=True,
+        )
+        self._verify_pipeline_content(workspace_id, pipeline_id, definition)
+
+    def _verify_pipeline_content(
+        self, workspace_id: str, pipeline_id: str, expected: Dict[str, Any]
+    ) -> None:
+        saved = self.item_service.get_item_definition(workspace_id, pipeline_id)
+        for part in saved.get("definition", {}).get("parts", []):
+            if part.get("path") == "pipeline-content.json":
+                if self._decode_definition(part["payload"]) == expected:
+                    return
+                break
+        raise FabricError(
+            f"Could not verify the saved content of pipeline {pipeline_id}. "
+            "Inspect the current definition before retrying."
         )
 
     def get_pipeline_activity_runs(

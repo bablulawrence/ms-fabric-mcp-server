@@ -124,14 +124,14 @@ def register_dataflow_tools(
 
         if mashup_content is not None and dataflow_file_path is not None:
             return format_error_response(
-                "VALIDATION_ERROR",
                 "Provide either mashup_content or dataflow_file_path, not both.",
+                "VALIDATION_ERROR",
             )
 
         if mashup_content is None and dataflow_file_path is None:
             return format_error_response(
-                "VALIDATION_ERROR",
                 "Provide either mashup_content or dataflow_file_path.",
+                "VALIDATION_ERROR",
             )
 
         if dataflow_file_path is not None:
