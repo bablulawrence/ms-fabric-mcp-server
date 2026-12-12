@@ -228,6 +228,9 @@ def test_cell_reads_expose_counts_without_output_bodies():
                     "outputs": [],
                     "execution_count": None,
                 },
+                {"cell_type": "code", "source": "z", "outputs": None},
+                {"cell_type": "code", "source": "a"},
+                {"cell_type": "code", "source": "b", "outputs": "malformed"},
             ]
         },
         "version",
@@ -238,6 +241,9 @@ def test_cell_reads_expose_counts_without_output_bodies():
     assert [(c["output_count"], c["execution_count"]) for c in cells[1:]] == [
         (1, 4),
         (0, None),
+        (0, None),
+        (0, None),
+        (None, None),
     ]
     assert "private" not in json.dumps(cells)
 

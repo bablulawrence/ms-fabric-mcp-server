@@ -159,6 +159,7 @@ def register_engineering_tools(
         selected = []
         for i, cell in enumerate(cells[start : start + count], start):
             text = "".join(cell["source"])
+            outputs = cell.get("outputs")
             selected.append(
                 {
                     "index": i,
@@ -167,7 +168,11 @@ def register_engineering_tools(
                     **(
                         {
                             "execution_count": cell.get("execution_count"),
-                            "output_count": len(cell.get("outputs", [])),
+                            "output_count": (
+                                len(outputs)
+                                if isinstance(outputs, list)
+                                else 0 if outputs is None else None
+                            ),
                         }
                         if cell["cell_type"] == "code"
                         else {}
