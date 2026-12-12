@@ -6,6 +6,10 @@ from uuid import UUID
 from fastmcp import FastMCP
 
 from ..client.exceptions import FabricValidationError
+from ..services.connections import (build_cloud_connection_payload,
+                                    list_supported_connection_types,
+                                    project_connection, project_gateway,
+                                    project_test_result)
 from ..services.definitions import DefinitionEditor
 from ..services.reporting import append_sections, contains_fields, extend_model
 from .base import handle_tool_errors
@@ -66,26 +70,154 @@ def register_operations_tools(mcp: FastMCP, editor: DefinitionEditor) -> None:
         item_id: UUID | None = None,
         continuation_token: str | None = None,
     ) -> dict:
-        """List accessible connection metadata. Supply both IDs to list bindings for one item."""
+        """List accessible connection metadata (including connection_type, connection_path and credential_type). Call with no arguments to list all accessible connections; workspace-only filtering is not supported. Supply BOTH workspace_id and item_id to list bindings for one item."""
         if bool(workspace_id) != bool(item_id):
-            raise FabricValidationError("item_id", "", "Supply both IDs or neither")
+            raise FabricValidationError(
+                "item_id",
+                "",
+                "Supply both workspace_id and item_id for one item's bindings, or neither to list all connections",
+            )
         url = (
             f"workspaces/{workspace_id}/items/{item_id}/connections"
             if item_id
             else "connections"
         )
-        return page(
-            url,
-            continuation_token,
-            (
-                "id",
-                "displayName",
-                "connectivityType",
-                "gatewayId",
-                "privacyLevel",
-                "connectionId",
-            ),
+        rows, next_token = next(client.iter_pages(url, continuation_token))
+        return {
+            "status": "success",
+            "entries": [project_connection(r) for r in rows],
+            "continuation_token": next_token,
+        }
+
+    @mcp.tool(title="Manage Fabric Connection")
+    @handle_tool_errors
+    def manage_connection(
+        action: Literal["test", "types", "gateways", "create", "delete"],
+        connection_id: UUID | None = None,
+        connection_type: str | None = None,
+        gateway_id: UUID | None = None,
+        display_name: str | None = None,
+        creation_method: str | None = None,
+        parameters: list[dict] | None = None,
+        credential_type: (
+            Literal[
+                "Anonymous",
+                "WorkspaceIdentity",
+                "Basic",
+                "Key",
+                "SharedAccessSignature",
+                "ServicePrincipal",
+            ]
+            | None
+        ) = None,
+        privacy_level: Literal["Organizational", "Public", "Private", "None"] = (
+            "Organizational"
+        ),
+        connection_encryption: Literal["NotEncrypted", "Encrypted"] = "NotEncrypted",
+        skip_test_connection: bool = False,
+        credential_env_vars: dict[str, str] | None = None,
+        continuation_token: str | None = None,
+    ) -> dict:
+        """Test health, inspect connector schemas or gateways, create ShareableCloud connections, or delete a connection.
+
+        - action="test": requires connection_id; returns Online/Offline status and upstream errors.
+        - action="types": optional connection_type (returns full parameter schema for that connector) and optional gateway_id.
+        - action="gateways": list accessible gateways (omits publicKey).
+        - action="create": creates a ShareableCloud connection. For Basic/Key/SharedAccessSignature/ServicePrincipal, pass local environment variable NAMES in credential_env_vars rather than raw secrets. OAuth2 and on-premises gateway creation require Fabric Portal.
+        - action="delete": requires connection_id.
+        """
+        create_args = (
+            display_name,
+            creation_method,
+            parameters,
+            credential_type,
+            credential_env_vars,
         )
+        if action in ("test", "delete"):
+            if (
+                connection_id is None
+                or connection_type is not None
+                or gateway_id is not None
+                or continuation_token is not None
+                or any(v is not None for v in create_args)
+            ):
+                raise FabricValidationError(
+                    "action", action, f"action='{action}' accepts only connection_id"
+                )
+            if action == "test":
+                data = client.make_api_request(
+                    "POST",
+                    f"connections/{connection_id}/testConnection",
+                    payload={},
+                    wait_for_lro=True,
+                ).json()
+                return project_test_result(str(connection_id), data)
+            client.make_api_request("DELETE", f"connections/{connection_id}")
+            return {
+                "status": "success",
+                "deleted_connection_id": str(connection_id),
+            }
+
+        if action == "types":
+            if connection_id is not None or any(v is not None for v in create_args):
+                raise FabricValidationError(
+                    "action",
+                    action,
+                    "action='types' accepts only connection_type, gateway_id and continuation_token",
+                )
+            return list_supported_connection_types(
+                client,
+                connection_type=connection_type,
+                gateway_id=str(gateway_id) if gateway_id else None,
+                continuation_token=continuation_token,
+            )
+
+        if action == "gateways":
+            if (
+                connection_id is not None
+                or connection_type is not None
+                or gateway_id is not None
+                or any(v is not None for v in create_args)
+            ):
+                raise FabricValidationError(
+                    "action",
+                    action,
+                    "action='gateways' accepts only continuation_token",
+                )
+            rows, next_token = next(client.iter_pages("gateways", continuation_token))
+            return {
+                "status": "success",
+                "entries": [project_gateway(r) for r in rows],
+                "continuation_token": next_token,
+            }
+
+        if connection_id is not None or continuation_token is not None:
+            raise FabricValidationError(
+                "action",
+                action,
+                "action='create' does not accept connection_id or continuation_token",
+            )
+        if gateway_id is not None:
+            raise FabricValidationError(
+                "gateway_id",
+                str(gateway_id),
+                "action='create' supports ShareableCloud connections only. On-premises gateway connections require gateway RSA credential encryption in Fabric Portal.",
+            )
+        payload = build_cloud_connection_payload(
+            display_name=display_name,
+            connection_type=connection_type,
+            creation_method=creation_method,
+            parameters=parameters,
+            credential_type=credential_type,
+            privacy_level=privacy_level,
+            connection_encryption=connection_encryption,
+            skip_test_connection=skip_test_connection,
+            credential_env_vars=credential_env_vars,
+        )
+        created = client.make_api_request(
+            "POST", "connections", payload=payload, wait_for_lro=True
+        ).json()
+        return {"status": "success", "connection": project_connection(created)}
 
     @mcp.tool(title="Manage Item Schedules")
     @handle_tool_errors

@@ -235,6 +235,198 @@ def test_job_controls_and_connection_projection():
     )
     result = tools["list_connections"]()
     assert result["entries"] == [{"id": "con", "displayName": "Source"}]
+
+
+def test_manage_connection_workflows_and_secret_safety(monkeypatch):
+    from uuid import uuid4
+
+    from ms_fabric_mcp_server.tools.operations_tools import \
+        register_operations_tools
+    from tests.fabric.tools.utils import capture_tools
+
+    tools, mcp = capture_tools()
+    editor = Mock()
+    api = editor.items.client
+    register_operations_tools(mcp, editor)
+
+    cid = uuid4()
+    api.iter_pages.return_value = iter(
+        [
+            (
+                [
+                    {
+                        "id": str(cid),
+                        "displayName": "SourceB",
+                        "connectivityType": "OnPremisesGateway",
+                        "connectionDetails": {
+                            "type": "PostgreSQL",
+                            "path": "ds1;olist",
+                        },
+                        "credentialDetails": {
+                            "credentialType": "Basic",
+                            "password": "should-never-appear",
+                        },
+                    }
+                ],
+                None,
+            )
+        ]
+    )
+    listed = tools["list_connections"]()
+    assert listed["entries"] == [
+        {
+            "id": str(cid),
+            "displayName": "SourceB",
+            "connectivityType": "OnPremisesGateway",
+            "connection_type": "PostgreSQL",
+            "connection_path": "ds1;olist",
+            "credential_type": "Basic",
+        }
+    ]
+    assert "should-never-appear" not in json.dumps(listed)
+
+    api.make_api_request.return_value.json.return_value = {
+        "status": "Offline",
+        "errors": [
+            {
+                "errorCode": "DMTS_OAuthTokenRefreshFailedError",
+                "message": "expired",
+                "isRetriable": False,
+            }
+        ],
+    }
+    tested = tools["manage_connection"](action="test", connection_id=cid)
+    assert tested["connection_status"] == "Offline"
+    assert tested["errors"][0]["error_code"] == "DMTS_OAuthTokenRefreshFailedError"
+    api.make_api_request.assert_called_with(
+        "POST", f"connections/{cid}/testConnection", payload={}, wait_for_lro=True
+    )
+
+    api.iter_pages.return_value = iter(
+        [
+            ([{"type": "SQL", "creationMethods": [{"name": "Sql"}]}], "p2"),
+            (
+                [
+                    {
+                        "type": "Web",
+                        "creationMethods": [
+                            {
+                                "name": "Web",
+                                "parameters": [
+                                    {
+                                        "name": "url",
+                                        "dataType": "Text",
+                                        "required": True,
+                                    }
+                                ],
+                            }
+                        ],
+                        "supportedCredentialTypes": ["Anonymous", "Basic"],
+                    }
+                ],
+                None,
+            ),
+        ]
+    )
+    found = tools["manage_connection"](action="types", connection_type="web")
+    assert len(found["entries"]) == 1 and found["entries"][0]["type"] == "Web"
+
+    api.iter_pages.return_value = iter(
+        [
+            (
+                [
+                    {
+                        "id": "gw-1",
+                        "displayName": "lab-gw",
+                        "type": "OnPremises",
+                        "version": "1.0",
+                        "numberOfMemberGateways": 1,
+                        "publicKey": {"modulus": "private-rsa"},
+                    }
+                ],
+                None,
+            )
+        ]
+    )
+    gws = tools["manage_connection"](action="gateways")
+    assert gws["entries"][0]["id"] == "gw-1"
+    assert "publicKey" not in json.dumps(gws)
+
+    assert (
+        tools["manage_connection"](
+            action="create",
+            gateway_id=uuid4(),
+            display_name="GwConn",
+            connection_type="SQL",
+            creation_method="Sql",
+            parameters=[],
+            credential_type="Anonymous",
+        )["error_code"]
+        == "VALIDATION_ERROR"
+    )
+    assert (
+        tools["manage_connection"](
+            action="create",
+            display_name="BadEnv",
+            connection_type="Web",
+            creation_method="Web",
+            parameters=[
+                {"name": "url", "dataType": "Text", "value": "https://example.test"}
+            ],
+            credential_type="Basic",
+            credential_env_vars={"username": "MISSING_U", "password": "MISSING_P"},
+        )["error_code"]
+        == "VALIDATION_ERROR"
+    )
+
+    monkeypatch.setenv("TEST_CONN_USER", "svc_user")
+    monkeypatch.setenv("TEST_CONN_PASS", "super-secret-value")
+    api.make_api_request.return_value.json.return_value = {
+        "id": str(cid),
+        "displayName": "Rates",
+        "connectivityType": "ShareableCloud",
+        "privacyLevel": "Public",
+        "connectionDetails": {"type": "Web", "path": "https://example.test"},
+        "credentialDetails": {"credentialType": "Basic"},
+    }
+    created = tools["manage_connection"](
+        action="create",
+        display_name="Rates",
+        connection_type="Web",
+        creation_method="Web",
+        parameters=[
+            {"name": "url", "dataType": "Text", "value": "https://example.test"}
+        ],
+        credential_type="Basic",
+        privacy_level="Public",
+        credential_env_vars={
+            "username": "TEST_CONN_USER",
+            "password": "TEST_CONN_PASS",
+        },
+    )
+    assert created["status"] == "success"
+    assert "super-secret-value" not in json.dumps(created)
+    sent = api.make_api_request.call_args.kwargs["payload"]
+    assert sent["credentialDetails"]["credentials"] == {
+        "credentialType": "Basic",
+        "username": "svc_user",
+        "password": "super-secret-value",
+    }
+
+    deleted = tools["manage_connection"](action="delete", connection_id=cid)
+    assert deleted == {"status": "success", "deleted_connection_id": str(cid)}
+    api.make_api_request.assert_called_with("DELETE", f"connections/{cid}")
+
+
+def test_item_schedule_controls():
+    from ms_fabric_mcp_server.tools.operations_tools import \
+        register_operations_tools
+    from tests.fabric.tools.utils import capture_tools
+
+    tools, mcp = capture_tools()
+    editor = Mock()
+    api = editor.items.client
+    register_operations_tools(mcp, editor)
     invalid = tools["item_schedules"]("w", "i", "Pipeline", action="delete")
     assert invalid["status"] == "error"
     api.make_api_request.assert_not_called()
