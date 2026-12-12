@@ -72,6 +72,7 @@ class DefinitionEditor:
         preview: bool,
         expected_version: str | None = None,
         format: str | None = None,
+        verify: Callable[[dict, dict], bool] = same_json,
     ) -> dict[str, Any]:
         if not preview and not expected_version:
             raise FabricValidationError(
@@ -123,7 +124,7 @@ class DefinitionEditor:
             actual = _parts(saved)
             if (
                 path not in actual
-                or not same_json(_json(actual[path]), desired)
+                or not verify(_json(actual[path]), desired)
                 or any(
                     actual.get(k) != part
                     for k, part in parts.items()

@@ -13,9 +13,122 @@ from ms_fabric_mcp_server.services.definitions import DefinitionEditor
 from ms_fabric_mcp_server.services.engineering import (delta_metadata,
                                                        replace_sources)
 from ms_fabric_mcp_server.services.pipeline_edit import extend_pipeline
+from ms_fabric_mcp_server.services.reporting import (append_sections,
+                                                     extend_model)
 from ms_fabric_mcp_server.services.resolver import ResourceResolver
 
 pytestmark = pytest.mark.unit
+
+
+def test_model_extension_and_report_replay():
+    dim = {"name": "Customer", "columns": [{"name": "Id"}]}
+    fact = {"name": "Sale", "columns": [{"name": "CustomerId"}]}
+    rel = {
+        "name": "link",
+        "fromTable": "Sale",
+        "fromColumn": "CustomerId",
+        "toTable": "Customer",
+        "toColumn": "Id",
+    }
+    measure = {"name": "Count", "expression": "COUNTROWS(Sale)"}
+    doc = {"model": {"tables": [dim]}}
+    args = ([fact], [rel], {"Customer": [measure]}, [])
+    assert len(extend_model(doc, *args)) == 3
+    doc["model"]["tables"][1]["lineageTag"] = "generated"
+    assert not extend_model(doc, *args)
+    with pytest.raises(FabricValidationError):
+        extend_model(doc, [], [dict(rel, toColumn="invalid")], {}, [])
+    report = {"sections": [{"name": "old"}]}
+    page = {"name": "new", "displayName": "New", "visualContainers": []}
+    assert append_sections(report, [page])
+    assert not append_sections(report, [page])
+    assert report["sections"] == [{"name": "old"}, dict(page, ordinal=1)]
+
+
+def test_combined_table_and_measure_replay_and_unrelated_changes():
+    from ms_fabric_mcp_server.services.reporting import contains_fields
+
+    table = {"name": "Orders", "measures": []}
+    metrics = {"Orders": [{"name": "Total", "expression": "1"}]}
+    doc = {"model": {}}
+    assert len(extend_model(doc, [table], [], metrics, [])) == 2
+    assert not extend_model(doc, [table], [], metrics, [])
+    original = deepcopy(doc)
+    doc["model"]["tables"][0]["isHidden"] = True
+    assert not contains_fields(doc, original, strict=True)
+
+
+def test_model_expression_and_generated_annotation_normalization():
+    from ms_fabric_mcp_server.services.reporting import contains_fields
+
+    actual = {
+        "expression": ["first", "second"],
+        "annotations": [{"name": "PBI_Id", "value": "auto"}],
+    }
+    assert contains_fields(actual, {"expression": "first\r\nsecond"}, strict=True)
+    assert not contains_fields(actual, {"expression": "first"}, strict=True)
+    assert not contains_fields([{"name": None}, {"name": "x"}], [{"name": "x"}])
+
+
+def test_report_readback_uses_names_and_ordinals_not_transport_order():
+    from ms_fabric_mcp_server.services.reporting import contains_fields
+
+    assert contains_fields({"height": 720.0}, {"height": 720}, strict=True)
+    assert not contains_fields({"hidden": 1}, {"hidden": True}, strict=True)
+
+    original = {"sections": [{"name": "First"}, {"name": "Second", "ordinal": 1}]}
+    saved = deepcopy(original)
+    saved["sections"].reverse()
+    assert contains_fields(saved, original, strict=True)
+    saved["sections"][0]["ordinal"] = 0
+    assert not contains_fields(saved, original, strict=True)
+
+
+def test_job_controls_and_connection_projection():
+    from ms_fabric_mcp_server.tools.operations_tools import \
+        register_operations_tools
+    from tests.fabric.tools.utils import capture_tools
+
+    tools, mcp = capture_tools()
+    editor = Mock()
+    api = editor.items.client
+    register_operations_tools(mcp, editor)
+    malformed = tools["create_report"]("w", "Report", {"parts": [None]})
+    assert malformed["error_code"] == "VALIDATION_ERROR"
+    envelope = definition({}, "definition.pbir")["definition"]
+    envelope["parts"][1]["path"] = ".platform"
+    editor.items.create_item.return_value.id = "r"
+    tools["create_report"]("w", "Report", envelope)
+    assert [
+        p["path"]
+        for p in editor.items.create_item.call_args.args[1]["definition"]["parts"]
+    ] == ["definition.pbir"]
+    api.iter_pages.return_value = iter(
+        [([{"id": "con", "credentialDetails": {}, "displayName": "Source"}], "next")]
+    )
+    result = tools["list_connections"]()
+    assert result["entries"] == [{"id": "con", "displayName": "Source"}]
+    invalid = tools["item_schedules"]("w", "i", "Pipeline", action="delete")
+    assert invalid["status"] == "error"
+    api.make_api_request.assert_not_called()
+    api.make_api_request.return_value.json.return_value = {"id": "s", "enabled": False}
+    tools["item_schedules"](
+        "w",
+        "i",
+        "Pipeline",
+        action="create",
+        configuration={"type": "Daily"},
+        enabled=False,
+    )
+    api.make_api_request.assert_called_once_with(
+        "POST",
+        "workspaces/w/items/i/jobs/Pipeline/schedules",
+        payload={"enabled": False, "configuration": {"type": "Daily"}},
+    )
+    assert tools["cancel_item_job"]("w", "i", "j")["status"] == "accepted"
+    api.make_api_request.assert_called_with(
+        "POST", "workspaces/w/items/i/jobs/instances/j/cancel"
+    )
 
 
 def test_delta_schema_and_table_requests_do_not_need_spark():

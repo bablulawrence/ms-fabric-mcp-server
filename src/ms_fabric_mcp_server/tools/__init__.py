@@ -28,6 +28,7 @@ from .job_tools import register_job_tools
 from .lakehouse_file_tools import register_lakehouse_file_tools
 from .livy_tools import register_livy_tools
 from .notebook_tools import register_notebook_tools
+from .operations_tools import register_operations_tools
 from .pipeline_tools import register_pipeline_tools
 from .powerbi_tools import register_powerbi_tools
 from .semantic_model_tools import register_semantic_model_tools
@@ -151,6 +152,7 @@ def register_fabric_tools(mcp: "FastMCP"):
     editor = DefinitionEditor(item_service)
     register_workflow_tools(mcp, resolver, editor)
     register_engineering_tools(mcp, editor, lakehouse_file_service, notebook_service)
+    register_operations_tools(mcp, editor)
     register_pipeline_tools(
         mcp, pipeline_service, workspace_service, item_service, resolver
     )
