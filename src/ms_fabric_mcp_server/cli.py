@@ -40,6 +40,12 @@ def parse_args(args=None):
         help="Override MCP_LOG_LEVEL environment variable",
     )
 
+    parser.add_argument(
+        "--profile",
+        choices=["all", "discovery"],
+        default="all",
+        help="Expose all tools or just discovery tools (FastMCP 3)",
+    )
     return parser.parse_args(args)
 
 
@@ -54,6 +60,26 @@ def main(args=None):
     try:
         # Create and run the server
         server = create_fabric_server(log_level=parsed_args.log_level)
+        if parsed_args.profile == "discovery":
+            if not hasattr(server, "enable"):
+                raise RuntimeError(
+                    "The discovery profile needs FastMCP 3 with allowlist support."
+                )
+            server.enable(
+                names={
+                    "list_workspaces",
+                    "list_items",
+                    "get_item",
+                    "list_folders",
+                    "resolve_item",
+                    "inspect_onelake",
+                    "search_catalog",
+                    "list_shortcuts",
+                    "list_connections",
+                    "list_item_jobs",
+                },
+                only=True,
+            )
         server.run()
 
     except KeyboardInterrupt:

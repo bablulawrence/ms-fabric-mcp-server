@@ -5,6 +5,7 @@
 This module provides MCP tools for generic Fabric item and folder operations.
 """
 
+import json
 import logging
 from typing import TYPE_CHECKING, Optional
 
@@ -69,6 +70,7 @@ def register_item_tools(
         recursive: bool = True,
         single_page: bool = False,
         continuation_token: Optional[str] = None,
+        compact: bool = False,
     ) -> dict:
         """List all items in a Fabric workspace, optionally filtered by type.
 
@@ -86,7 +88,8 @@ def register_item_tools(
                               Defaults to the workspace root when omitted.
             recursive: Whether to include items in subfolders (default True).
             single_page: Return one Fabric page with a continuation_token, null at the end.
-            continuation_token: Resume with the next page using the same filters.
+            continuation_token: Resume with the next page using the same filters and compact setting.
+            compact: Return up to 100 IDs, names and types with a continuation token.
 
         Returns:
             Dictionary with status, workspace_name, item_type_filter, item_count,
@@ -130,7 +133,27 @@ def register_item_tools(
                 workspace_id, root_folder_path, create_missing=False
             )
 
-        paged = single_page or continuation_token is not None
+        paged = single_page or continuation_token is not None or compact
+        offset = 0
+        if compact and continuation_token is not None:
+            try:
+                cursor = json.loads(continuation_token)
+                if not isinstance(cursor, list) or len(cursor) != 2:
+                    raise ValueError
+                continuation_token, offset = cursor
+                if (
+                    (
+                        continuation_token is not None
+                        and not isinstance(continuation_token, str)
+                    )
+                    or type(offset) is not int
+                    or offset < 0
+                ):
+                    raise ValueError
+            except ValueError as exc:
+                raise FabricValidationError(
+                    "continuation_token", "", "Expected a compact listing token"
+                ) from exc
         if paged:
             items, next_token = next(
                 item_service.iter_item_pages(
@@ -149,6 +172,17 @@ def register_item_tools(
                 recursive=recursive,
             )
 
+        if compact:
+            if offset > len(items):
+                raise FabricValidationError(
+                    "continuation_token", "", "Page changed. Restart discovery."
+                )
+            end = offset + 100
+            if end < len(items):
+                next_token = json.dumps([continuation_token, end])
+            elif next_token:
+                next_token = json.dumps([next_token, 0])
+            items = items[offset:end]
         result = {
             "status": "success",
             "workspace_name": workspace_name,
@@ -160,10 +194,16 @@ def register_item_tools(
                     "id": item.id,
                     "display_name": item.display_name,
                     "type": item.type,
-                    "description": item.description,
-                    "folder_id": item.folder_id,
-                    "created_date": item.created_date,
-                    "modified_date": item.modified_date,
+                    **(
+                        {}
+                        if compact
+                        else {
+                            "description": item.description,
+                            "folder_id": item.folder_id,
+                            "created_date": item.created_date,
+                            "modified_date": item.modified_date,
+                        }
+                    ),
                 }
                 for item in items
             ],

@@ -10,6 +10,55 @@ class TestServerFactory:
     """Test suite for create_fabric_server."""
 
     @pytest.mark.asyncio
+    async def test_compact_items_across_page_boundaries(self, mock_requests_response):
+        import json
+
+        from fastmcp import Client
+
+        from ms_fabric_mcp_server import create_fabric_server
+        from ms_fabric_mcp_server.client import FabricClient
+
+        def respond(method, endpoint):
+            if endpoint == "workspaces":
+                return mock_requests_response(
+                    200, {"value": [{"id": "ws", "displayName": "Lab"}]}
+                )
+            second = "continuationToken=more" in endpoint
+            rows = [
+                {
+                    "id": str(i).zfill(36),
+                    "displayName": f"Notebook_{i:04d}",
+                    "type": "Notebook",
+                }
+                for i in (range(517, 1000) if second else range(517))
+            ]
+            return mock_requests_response(
+                200, {"value": rows, "continuationToken": None if second else "more"}
+            )
+
+        with patch.object(FabricClient, "make_api_request", side_effect=respond):
+            async with Client(create_fabric_server()) as client:
+                token = None
+                ids = []
+                for _ in range(12):
+                    page = (
+                        await client.call_tool(
+                            "list_items",
+                            {
+                                "workspace_name": "Lab",
+                                "compact": True,
+                                "continuation_token": token,
+                            },
+                        )
+                    ).structured_content
+                    assert len(json.dumps(page).encode()) < 16000
+                    ids.extend(int(item["id"]) for item in page["items"])
+                    token = page["continuation_token"]
+                    if not token:
+                        break
+                assert ids == list(range(1000))
+
+    @pytest.mark.asyncio
     async def test_tool_paging_and_missing_item(self, mock_requests_response):
         from fastmcp import Client
         from fastmcp.exceptions import ToolError

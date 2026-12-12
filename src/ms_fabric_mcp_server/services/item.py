@@ -148,8 +148,12 @@ class FabricItemService:
         recursive: bool = True,
         continuation_token: Optional[str] = None,
     ) -> Iterator[tuple[list[FabricItem], Optional[str]]]:
-        if item_type:
-            self._validate_item_type(item_type)
+        if item_type is not None and not re.fullmatch(
+            r"[A-Za-z][A-Za-z0-9]*", item_type
+        ):
+            raise FabricValidationError(
+                "item_type", item_type, "Expected a Fabric item type name"
+            )
         if root_folder_id is not None and not str(root_folder_id).strip():
             raise FabricValidationError(
                 "root_folder_id",
@@ -376,8 +380,6 @@ class FabricItemService:
             FabricItemNotFoundError: If item not found
             FabricValidationError: If item_type is invalid
         """
-        self._validate_item_type(item_type)
-
         logger.debug(f"Looking up {item_type} '{name}' in workspace {workspace_id}")
 
         for items, _ in self.iter_item_pages(workspace_id, item_type):

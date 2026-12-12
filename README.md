@@ -196,6 +196,14 @@ Copy `.env.example` to `.env` and customize as needed.
 
 Use `tools/list` to check what your installation exposes. The three SQL tools are optional.
 
+Use `--profile discovery` with FastMCP 3 to register a smaller visible tool set. Use `list_items(compact=true)` for up to 100 names, IDs and types per response. Keep the filters and compact setting unchanged when continuing. This reads a slice of a Fabric page, so a changing workspace can shift results.
+
+### Deployment
+
+`export_definitions` saves selected definitions in a new local bundle. Keep bundles out of source control. `compare_definitions` compares file contents by logical ID. `get_git_status` reads workspace Git changes. `import_definitions` previews creates and updates and lists unresolved references. It does not delete target items. It can replace the content of a changed item, including removing parts absent from the source.
+
+Review references manually, especially embedded code and connection strings. The preview checks common Fabric references, not every possible runtime dependency. It supports notebooks, pipelines, reports and semantic models. It blocks unsupported types, ambiguous identities and incomplete inventories of matching target types. To apply, repeat with `preview=false` and pass the preview's `version` as `expected_version`. Avoid concurrent writers. A partial result requires inspection before retrying.
+
 `resolve_item` resolves exact workspace and item names to IDs. The server caches successful lookups for 30 seconds. Use `refresh=true` after external changes. `get_pipeline_definition` also accepts `workspace_id` and `pipeline_id` instead of names.
 
 `edit_pipeline` adds activities and success dependencies in one write. Send complete activity objects and a `dependencies` map from each target name to its prerequisite names. Preview is the default. To apply, repeat the request with `preview=false` and the returned `version` as `expected_version`. The server checks the definition again before writing and verifies the saved content. Fabric does not make this check atomic. Avoid concurrent writers. Check any pending operation before repeating a request.

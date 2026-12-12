@@ -105,7 +105,16 @@ class TestFabricItemService:
     def test_list_items_invalid_type(self, item_service):
         """Invalid type filter raises validation error."""
         with pytest.raises(FabricValidationError):
-            item_service.list_items("ws-1", "NotAType")
+            item_service.list_items("ws-1", "Invalid type!")
+
+    def test_forward_compatible_type_filter(self, item_service, mock_fabric_client):
+        mock_fabric_client.make_api_request.return_value = MockResponseFactory.success(
+            {"value": []}
+        )
+        assert item_service.list_items("ws", "Ontology") == []
+        mock_fabric_client.make_api_request.assert_called_once_with(
+            "GET", "workspaces/ws/items?type=Ontology"
+        )
 
     def test_resolve_folder_id_from_path_creates_missing(
         self, item_service, mock_fabric_client
