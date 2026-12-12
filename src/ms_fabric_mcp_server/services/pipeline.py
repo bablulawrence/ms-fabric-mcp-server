@@ -416,7 +416,8 @@ class FabricPipelineService:
         logger.debug("Copy Activity definition built successfully")
         return definition
 
-    def _get_source_dataset_type(self, source_type: str) -> str:
+    @staticmethod
+    def _get_source_dataset_type(source_type: str) -> str:
         """Map source type to dataset type.
 
         Args:
@@ -472,13 +473,15 @@ class FabricPipelineService:
                 "source_sql_query requires source_access_mode='sql'",
             )
 
-    def _resolve_source_type(self, source_type: str, source_access_mode: str) -> str:
+    @staticmethod
+    def _resolve_source_type(source_type: str, source_access_mode: str) -> str:
         if source_access_mode == "sql":
             return "AzureSqlSource"
         return source_type
 
+    @classmethod
     def _build_copy_activity(
-        self,
+        cls,
         workspace_id: str,
         source_type: str,
         source_connection_id: str,
@@ -496,10 +499,10 @@ class FabricPipelineService:
         source_sql_query: Optional[str] = None,
         destination_table_schema: str = "dbo",
     ) -> Dict[str, Any]:
-        effective_source_type = self._resolve_source_type(
+        effective_source_type = cls._resolve_source_type(
             source_type, source_access_mode
         )
-        source_dataset_type = self._get_source_dataset_type(effective_source_type)
+        source_dataset_type = cls._get_source_dataset_type(effective_source_type)
 
         include_schema = not (
             source_access_mode == "direct" and source_type == "LakehouseTableSource"

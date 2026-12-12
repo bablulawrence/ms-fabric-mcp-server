@@ -185,15 +185,15 @@ def register_pipeline_tools(
         the pipeline definition. The Copy Activity will be appended to any existing
         activities in the pipeline.
 
-        **Use this tool when:**
-        - You have an existing pipeline and want to add a new Copy Activity
-        - You're building complex pipelines with multiple data copy operations
-        - You want to incrementally build a pipeline
+        Use this for a single Copy or custom SQL and policies. For direct table
+        copies with dependencies, prefer one edit_pipeline batch when available.
 
         Parameters:
             workspace_name: The display name of the workspace containing the pipeline.
             pipeline_name: Name of the existing pipeline to update.
-            source_type: Type of source (e.g., "AzurePostgreSqlSource", "AzureSqlSource", "SqlServerSource").
+            source_type: Exact Fabric source type. Use SqlServerSource for SQL Server,
+                PostgreSqlSource for gateway PostgreSQL and AzurePostgreSqlSource
+                for Azure Database for PostgreSQL.
             source_connection_id: Fabric workspace connection ID for source database.
                 For `source_access_mode="sql"` with `LakehouseTableSource`, use a
                 Lakehouse connection ID (not a SQL analytics endpoint connection).

@@ -23,6 +23,8 @@ class FabricItemNotFoundError(FabricError):
 
     def __init__(self, item_type: str, item_name: str, workspace_name: str):
         message = f"{item_type} '{item_name}' not found in workspace '{workspace_name}'"
+        if item_type == "Pipeline":
+            message += ". For a Fabric data pipeline, use item_type='DataPipeline'."
         super().__init__(message)
         self.item_type = item_type
         self.item_name = item_name

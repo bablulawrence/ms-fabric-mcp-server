@@ -278,6 +278,101 @@ def test_batch_preview_commit_and_resume():
     items.update_item_definition.assert_called_once()
 
 
+@pytest.mark.asyncio
+async def test_typed_copies_and_raw_activities_share_one_verified_edit():
+    from uuid import uuid4
+
+    from fastmcp import Client, FastMCP
+
+    from ms_fabric_mcp_server.tools.workflow_tools import \
+        register_workflow_tools
+
+    server = FastMCP("pipeline")
+    items = Mock()
+    items.get_item_definition.return_value = definition(
+        {"properties": {"activities": [{"name": "Publish", "type": "Wait"}]}}
+    )
+
+    def save(ws, item, body):
+        items.get_item_definition.return_value = body
+
+    items.update_item_definition.side_effect = save
+    register_workflow_tools(server, Mock(), DefinitionEditor(items))
+    copy = dict(
+        name="Load",
+        source_type="PostgreSqlSource",
+        source_connection_id=str(uuid4()),
+        source_schema="public",
+        source_table="orders",
+        destination_schema="bronze",
+        destination_table="orders",
+        destination_connection_id=str(uuid4()),
+        destination_lakehouse_id=str(uuid4()),
+        mode="Overwrite",
+    )
+    args = dict(
+        workspace_id=str(uuid4()),
+        pipeline_id=str(uuid4()),
+        activities=[{"name": "Ready", "type": "Wait"}],
+        copies=[
+            copy,
+            dict(
+                copy,
+                name="Load2",
+                source_table="sales",
+                destination_table="sales",
+                mode="Append",
+            ),
+        ],
+        dependencies={"Publish": ["Load", "Load2", "Ready"]},
+    )
+    async with Client(server) as client:
+        for bad in (
+            {"dependencies": {"Publish": []}},
+            {"copies": [dict(copy, source_type="PostgreSql")]},
+            {"copies": [dict(copy, destination_table=" ")]},
+            {"copies": [dict(copy, source_sql_query="SELECT 1")]},
+        ):
+            error = await client.call_tool(
+                "edit_pipeline", {**args, **bad}, raise_on_error=False
+            )
+            assert error.is_error
+        items.get_item_definition.assert_not_called()
+        preview = await client.call_tool("edit_pipeline", args)
+        items.update_item_definition.assert_not_called()
+        args.update(
+            preview=False, expected_version=preview.structured_content["version"]
+        )
+        applied = await client.call_tool("edit_pipeline", args)
+        assert applied.structured_content["applied"]
+        replay = await client.call_tool("edit_pipeline", args)
+        assert not replay.structured_content["changes"]
+    items.update_item_definition.assert_called_once()
+    saved = items.get_item_definition.return_value["definition"]["parts"][0]
+    publish, ready, first, second = json.loads(base64.b64decode(saved["payload"]))[
+        "properties"
+    ]["activities"]
+    assert [e["activity"] for e in publish["dependsOn"]] == ["Load", "Load2", "Ready"]
+    assert ready["type"] == "Wait"
+    source = first["typeProperties"]["source"]["datasetSettings"]
+    assert source["type"] == "PostgreSqlTable"
+    assert source["externalReferences"]["connection"] == copy["source_connection_id"]
+    sink = first["typeProperties"]["sink"]
+    assert sink["tableActionOption"] == "Overwrite"
+    assert second["typeProperties"]["sink"]["tableActionOption"] == "Append"
+    settings = sink["datasetSettings"]
+    assert settings["typeProperties"] == {"schema": "bronze", "table": "orders"}
+    connection = settings["connectionSettings"]["properties"]
+    assert (
+        connection["typeProperties"]["artifactId"] == copy["destination_lakehouse_id"]
+    )
+    assert connection["typeProperties"]["workspaceId"] == args["workspace_id"]
+    assert (
+        connection["externalReferences"]["connection"]
+        == copy["destination_connection_id"]
+    )
+
+
 @pytest.mark.parametrize(
     "deps", [{"A": ["B"], "B": ["A"]}, {"A": ["missing"]}, {"A": ["A"]}]
 )

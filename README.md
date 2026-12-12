@@ -206,7 +206,9 @@ Review references manually, especially embedded code and connection strings. The
 
 `resolve_item` resolves exact workspace and item names to IDs. The server caches successful lookups for 30 seconds. Use `refresh=true` after external changes. `get_pipeline_definition` also accepts `workspace_id` and `pipeline_id` instead of names.
 
-`edit_pipeline` adds activities and success dependencies in one write. Send complete activity objects and a `dependencies` map from each target name to its prerequisite names. Preview is the default. To apply, repeat the request with `preview=false` and the returned `version` as `expected_version`. The server checks the definition again before writing and verifies the saved content. Fabric does not make this check atomic. Avoid concurrent writers. Check any pending operation before repeating a request.
+`edit_pipeline` adds activities and success dependencies in one write. Use `copies` for direct table loads into an existing Lakehouse schema in the pipeline workspace. Each entry needs a name, the exact Fabric source type, source and destination connection IDs, the Lakehouse ID, both schemas and tables, and an explicit `Append` or `Overwrite` mode. Use `PostgreSqlSource` for gateway PostgreSQL and `AzurePostgreSqlSource` for Azure Database for PostgreSQL. Use `activities` for complete Fabric activity objects. You can combine both inputs. For custom SQL or policy settings, use the individual Copy tool or complete activity JSON.
+
+In `dependencies`, map only activities gaining prerequisites to nonempty lists of prerequisite names. Existing dependencies remain in place. Preview is the default. To apply, repeat the request with `preview=false` and the returned `version` as `expected_version`. The server checks the definition again before writing and verifies the saved content. Fabric does not make this check atomic. Avoid concurrent writers. Check any pending operation before repeating a request.
 
 | Tool Group | Count | Tools |
 |------------|-------|-------|

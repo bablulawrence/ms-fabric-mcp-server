@@ -76,7 +76,7 @@ def register_item_tools(
 
         Returns all items in the specified workspace. If item_type is provided,
         only items of that type are returned. Supported types include: Notebook,
-        Lakehouse, Warehouse, Pipeline, DataPipeline, Report, SemanticModel,
+        Lakehouse, Warehouse, DataPipeline, Report, SemanticModel,
         Dashboard, Dataflow, Dataset, and 40+ other Fabric item types.
 
         Parameters:
@@ -229,7 +229,7 @@ def register_item_tools(
             workspace_name: The display name of the workspace.
             item_id: ID of the item to fetch.
             item_name: Display name of the item to fetch.
-            item_type: Type of the item when using display name.
+            item_type: Type of the item when using display name. Use DataPipeline for pipelines.
 
         Returns:
             Dictionary with status and item metadata.

@@ -2,9 +2,66 @@
 
 from copy import deepcopy
 from graphlib import CycleError, TopologicalSorter
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..client.exceptions import FabricValidationError
 from .definitions import same_json
+from .pipeline import FabricPipelineService
+
+
+class PipelineCopy(BaseModel):
+    """Direct table copy to a Lakehouse in the pipeline workspace."""
+
+    model_config = ConfigDict(extra="forbid", str_min_length=1)
+    name: str
+    source_type: str = Field(
+        pattern=r"^[A-Za-z][A-Za-z0-9]*Source$",
+        description="Exact Fabric source type. Use SqlServerSource for SQL Server, PostgreSqlSource for gateway PostgreSQL and AzurePostgreSqlSource for Azure Database for PostgreSQL.",
+    )
+    source_connection_id: UUID
+    source_schema: str
+    source_table: str
+    destination_connection_id: UUID
+    destination_lakehouse_id: UUID
+    destination_schema: str
+    destination_table: str
+    mode: Literal["Overwrite", "Append"]
+
+    @field_validator(
+        "name",
+        "source_schema",
+        "source_table",
+        "destination_schema",
+        "destination_table",
+    )
+    @classmethod
+    def nonblank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Expected a nonblank name")
+        return value
+
+    def activity(self, workspace_id: UUID) -> dict:
+        activity = FabricPipelineService._build_copy_activity(
+            workspace_id=str(workspace_id),
+            source_type=self.source_type,
+            source_connection_id=str(self.source_connection_id),
+            source_schema=self.source_schema,
+            source_table=self.source_table,
+            destination_lakehouse_id=str(self.destination_lakehouse_id),
+            destination_connection_id=str(self.destination_connection_id),
+            destination_table=self.destination_table,
+            destination_table_schema=self.destination_schema,
+            table_action_option=self.mode,
+            apply_v_order=True,
+            timeout="0.12:00:00",
+            retry=0,
+            retry_interval_seconds=30,
+        )
+        activity["name"] = self.name
+        return activity
 
 
 def extend_pipeline(
@@ -87,8 +144,12 @@ def extend_pipeline(
     if len(existing) > 80:
         raise invalid("The pipeline exceeds 80 activities")
     for target, sources in dependencies.items():
-        if target not in by_name or not sources:
-            raise invalid(f"Missing target or dependencies for {target}")
+        if target not in by_name:
+            raise invalid(f"Unknown dependency target: {target}")
+        if not sources:
+            raise invalid(
+                f"Omit {target} from dependencies if it gains no prerequisites"
+            )
         edges = by_name[target].setdefault("dependsOn", [])
         for source in sources:
             edge = {"activity": source, "dependencyConditions": ["Succeeded"]}
