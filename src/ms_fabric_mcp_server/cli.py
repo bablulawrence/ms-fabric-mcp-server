@@ -44,6 +44,7 @@ PROFILES: dict[str, frozenset[str]] = {
             "manage_connection",
             "list_item_jobs",
             "get_job_status",
+            "get_operation_result",
             "run_on_demand_job",
             "create_pipeline",
             "get_pipeline_definition",

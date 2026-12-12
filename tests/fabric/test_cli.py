@@ -40,6 +40,7 @@ class TestCLI:
         from ms_fabric_mcp_server import cli
 
         assert cli.PROFILES["discovery"] < cli.PROFILES["authoring"]
+        assert "get_operation_result" in cli.PROFILES["authoring"]
         legacy_overlap = {
             "add_copy_activity_to_pipeline",
             "add_activity_dependency",
