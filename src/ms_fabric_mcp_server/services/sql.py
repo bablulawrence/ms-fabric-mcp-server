@@ -2,6 +2,7 @@
 # ABOUTME: Handles SQL endpoint discovery and query execution.
 """Fabric SQL Warehouse Service for connecting and executing queries."""
 
+import json
 import logging
 import os
 import random
@@ -400,6 +401,7 @@ class FabricSQLService:
         query: str,
         sql_endpoint: str = None,
         database: str = None,
+        max_rows: Optional[int] = None,
     ) -> QueryResult:
         """Execute a query using the given connection.
 
@@ -419,13 +421,23 @@ class FabricSQLService:
                     if cursor.description
                     else []
                 )
-                rows = cursor.fetchall()
-
+                rows = (
+                    cursor.fetchall()
+                    if max_rows is None
+                    else cursor.fetchmany(max_rows + 1)
+                )
                 data = []
+                truncated = False
+                size = 0
                 for row in rows:
                     row_dict = {}
                     for i, column in enumerate(columns):
                         row_dict[column] = row[i]
+                    if max_rows is not None:
+                        size += len(json.dumps(row_dict, default=str).encode())
+                        if len(data) >= max_rows or size > 256 * 1024:
+                            truncated = True
+                            break
                     data.append(row_dict)
 
                 result = QueryResult(
@@ -433,6 +445,7 @@ class FabricSQLService:
                     data=data,
                     columns=columns,
                     row_count=len(data),
+                    truncated=truncated,
                     message=f"Query executed successfully. Returned {len(data)} rows.",
                 )
 
@@ -624,7 +637,11 @@ class FabricSQLService:
         return False
 
     def execute_sql_query(
-        self, sql_endpoint: str, query: str, database: str = "Metadata"
+        self,
+        sql_endpoint: str,
+        query: str,
+        database: str = "Metadata",
+        max_rows: Optional[int] = None,
     ) -> QueryResult:
         """Execute a SQL query against a Fabric SQL endpoint (Warehouse or Lakehouse).
 
@@ -653,7 +670,7 @@ class FabricSQLService:
         connection = self._create_connection(sql_endpoint, database)
         try:
             return self._execute_query_with_connection(
-                connection, query, sql_endpoint, database
+                connection, query, sql_endpoint, database, max_rows
             )
         finally:
             try:

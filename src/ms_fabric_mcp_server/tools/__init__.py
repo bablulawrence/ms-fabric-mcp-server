@@ -22,6 +22,7 @@ from ..services import (FabricDataflowService, FabricItemService,
 from ..services.definitions import DefinitionEditor
 from ..services.resolver import ResourceResolver
 from .dataflow_tools import register_dataflow_tools
+from .engineering_tools import register_engineering_tools
 from .item_tools import register_item_tools
 from .job_tools import register_job_tools
 from .lakehouse_file_tools import register_lakehouse_file_tools
@@ -147,7 +148,9 @@ def register_fabric_tools(mcp: "FastMCP"):
     register_livy_tools(mcp, livy_service)
     resolver = ResourceResolver(workspace_service, item_service)
     fabric_client.invalidate_names = resolver.clear
-    register_workflow_tools(mcp, resolver, DefinitionEditor(item_service))
+    editor = DefinitionEditor(item_service)
+    register_workflow_tools(mcp, resolver, editor)
+    register_engineering_tools(mcp, editor, lakehouse_file_service, notebook_service)
     register_pipeline_tools(
         mcp, pipeline_service, workspace_service, item_service, resolver
     )

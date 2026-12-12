@@ -513,4 +513,4 @@ class TestFabricItemService:
         assert lakehouse.id == "lh-1"
         call_kwargs = mock_fabric_client.make_api_request.call_args.kwargs
         payload = call_kwargs["payload"]
-        assert payload["creationPayload"]["enableSchemas"] is False
+        assert "creationPayload" not in payload

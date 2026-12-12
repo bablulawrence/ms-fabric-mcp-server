@@ -121,6 +121,20 @@ class TestFabricLakehouseFileService:
         assert "action=append" in append_url
         assert "action=flush" in flush_url
 
+    def test_upload_uses_incremental_offsets(self, mock_fabric_client, tmp_path):
+        service = FabricLakehouseFileService(mock_fabric_client)
+        service._request = Mock()
+        size = 4 * 1024 * 1024
+        path = tmp_path / "data"
+        path.write_bytes(b"x" * (size + 1))
+        service.upload_file(
+            "ws", "lh", str(path), "data", create_missing_directories=False
+        )
+        _, first, last, flush = service._request.call_args_list
+        assert len(first.kwargs["data"]) == size
+        assert last.kwargs["data"] == b"x" and f"position={size}" in last.args[1]
+        assert f"position={size+1}" in flush.args[1]
+
     def test_upload_file_strips_files_prefix(self, mock_fabric_client, tmp_path: Path):
         service = FabricLakehouseFileService(mock_fabric_client)
         mock_fabric_client.get_auth_token = Mock(return_value="token")

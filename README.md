@@ -216,6 +216,10 @@ Use `tools/list` to check what your installation exposes. The three SQL tools ar
 
 ### Discovery and operation results
 
+Use `search_catalog` for discovery and `inspect_onelake` for Delta schemas, tables and columns without starting Spark. Use `list_shortcuts` and `create_onelake_shortcut` for internal references. `get_notebook_cells` lists cell indexes and optionally source. `edit_notebook_cells` accepts an index to source map, previews by default and requires the preview version for writes. `diagnose_notebook_run` includes timing and optional driver output.
+
+`execute_sql_query` returns at most 100 rows by default. Set `max_rows` from 1 to 1000. Check `truncated` because a 256 KiB row budget also applies. Use a filtered query or an aggregate for larger results.
+
 `list_workspaces`, `list_items` and `list_notebook_runs` follow all Fabric pages by default. Set `single_page=true` to fetch one page. Pass the returned `continuation_token` with the same filters to fetch the next page. Stop when the token is null, even if an earlier page was empty. Counts refer to the current page in this mode. The notebook `limit` option is only for unpaged calls.
 
 Tool failures set MCP `isError`. Clients that raise on errors should catch the tool exception or request the full result. Recent FastMCP versions also return structured error details. Older versions may return the details as JSON text.

@@ -414,17 +414,18 @@ class FabricClient:
                 ):
                     self.invalidate_names()
                 if not response.headers.get("Location"):
-                    if urlsplit(endpoint).path.endswith(
-                        ("/items", "/dataPipelines", "/dataflows")
-                    ):
+                    creation = urlsplit(endpoint).path.endswith(
+                        ("/items", "/dataPipelines", "/dataflows", "/lakehouses")
+                    )
+                    if creation:
                         try:
                             receipt = initial_response.json()
                         except ValueError:
                             receipt = None
                         if isinstance(receipt, dict) and receipt.get("id"):
                             return initial_response
-                    if not urlsplit(endpoint).path.endswith(
-                        ("/items", "/dataPipelines", "/dataflows", "/getDefinition")
+                    if not creation and not urlsplit(endpoint).path.endswith(
+                        "/getDefinition"
                     ):
                         return response
                 remaining = deadline - time.monotonic()

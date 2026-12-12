@@ -10,10 +10,102 @@ import pytest
 from ms_fabric_mcp_server.client.exceptions import (FabricError,
                                                     FabricValidationError)
 from ms_fabric_mcp_server.services.definitions import DefinitionEditor
+from ms_fabric_mcp_server.services.engineering import (delta_metadata,
+                                                       replace_sources)
 from ms_fabric_mcp_server.services.pipeline_edit import extend_pipeline
 from ms_fabric_mcp_server.services.resolver import ResourceResolver
 
 pytestmark = pytest.mark.unit
+
+
+def test_delta_schema_and_table_requests_do_not_need_spark():
+    files = Mock()
+    files._request.return_value.json.return_value = {
+        "tables": [{"name": "Order Lines"}],
+        "next_page_token": "a+b",
+    }
+    page = delta_metadata(files, "ws", "lake", "e u", None, "a+b")
+    assert page["tables"] == ["Order Lines"]
+    assert "schema_name=e+u&page_token=a%2Bb" in files._request.call_args.args[1]
+    files._request.return_value.json.return_value = {
+        "name": "Order Lines",
+        "columns": [{"name": "ID"}],
+    }
+    assert delta_metadata(files, "ws", "lake", "e u", "Order Lines", None)[
+        "columns"
+    ] == [{"name": "ID"}]
+    assert files._request.call_args.args[1].endswith("/tables/lake.e%20u.Order%20Lines")
+
+
+@pytest.mark.parametrize("payload", [{}, {"tables": None}])
+def test_empty_delta_schema(payload):
+    files = Mock()
+    files._request.return_value.json.return_value = payload
+    assert delta_metadata(files, "ws", "lake", "dbo", None, None)["tables"] == []
+
+
+def test_diagnostics_before_session_creation():
+    from ms_fabric_mcp_server.tools.engineering_tools import \
+        register_engineering_tools
+    from tests.fabric.tools.utils import capture_tools
+
+    tools, mcp = capture_tools()
+    files, notebooks = Mock(), Mock()
+    notebooks.get_notebook_run_details.return_value = {
+        "error_code": "SESSION_NOT_FOUND",
+        "workspace_id": "ws",
+        "notebook_id": "nb",
+        "message": "missing",
+    }
+    files.client.make_api_request.return_value.json.return_value = {
+        "status": "Failed",
+        "failureReason": {"message": "Missing language"},
+    }
+    register_engineering_tools(mcp, Mock(), files, notebooks)
+    summary = tools["diagnose_notebook_run"]("Lab", "Test", "job", True)["summary"]
+    assert summary["failure_reason"]["message"] == "Missing language"
+    notebooks.get_notebook_driver_logs.assert_not_called()
+
+
+def test_notebook_edit_preserves_other_cells_and_metadata():
+    notebook = {
+        "cells": [
+            {"cell_type": "markdown", "source": ["Keep"]},
+            {
+                "cell_type": "code",
+                "metadata": {"tag": "keep"},
+                "outputs": [1],
+                "source": ["old"],
+            },
+        ]
+    }
+    items = Mock()
+    items.get_item_definition.return_value = definition(notebook, "nb.ipynb")
+
+    def save(ws, item, body):
+        assert body["definition"]["format"] == "ipynb"
+        items.get_item_definition.return_value = body
+
+    items.update_item_definition.side_effect = save
+    editor = DefinitionEditor(items)
+
+    def edit(doc):
+        return replace_sources(doc, {"1": "new"})
+
+    args = ("ws", "item", "*.ipynb", edit)
+    pre = editor.edit(*args, True, format="ipynb")
+    editor.edit(*args, False, pre["version"], "ipynb")
+    doc, _ = editor.inspect("ws", "item", "*.ipynb", "ipynb")
+    assert doc["cells"][0] == notebook["cells"][0]
+    assert doc["cells"][1] == {
+        "metadata": {"tag": "keep"},
+        "cell_type": "code",
+        "source": ["new"],
+        "outputs": [],
+        "execution_count": None,
+    }
+    with pytest.raises(FabricValidationError):
+        replace_sources(doc, {"2": "oops"})
 
 
 def definition(content, path="pipeline-content.json"):

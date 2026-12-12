@@ -120,7 +120,7 @@ def register_sql_tools(mcp: "FastMCP", sql_service: FabricSQLService):
     @mcp.tool(title="Execute SQL Query")
     @handle_tool_errors
     def execute_sql_query(
-        sql_endpoint: str, query: str, database: str = "Metadata"
+        sql_endpoint: str, query: str, database: str = "Metadata", max_rows: int = 100
     ) -> dict:
         """Execute a SQL query against a Fabric SQL Warehouse.
 
@@ -134,6 +134,7 @@ def register_sql_tools(mcp: "FastMCP", sql_service: FabricSQLService):
             sql_endpoint: The SQL endpoint URL (e.g., "abc-123.datawarehouse.fabric.microsoft.com").
                          Use get_sql_endpoint to retrieve this.
             query: SQL query to execute (SELECT, SHOW, DESCRIBE).
+            max_rows: Return 1 to 1000 rows, subject to a 256 KiB row budget. Check truncated.
             database: Database/Warehouse name to connect to (default: "Metadata").
 
         Returns:
@@ -167,8 +168,14 @@ def register_sql_tools(mcp: "FastMCP", sql_service: FabricSQLService):
             f"Executing SQL query on {sql_endpoint} (database: {database}): {query[:100]}..."
         )
 
+        if not 1 <= max_rows <= 1000:
+            return {
+                "status": "error",
+                "error_code": "VALIDATION_ERROR",
+                "message": "max_rows must be between 1 and 1000",
+            }
         result = sql_service.execute_sql_query(
-            sql_endpoint=sql_endpoint, query=query, database=database
+            sql_endpoint=sql_endpoint, query=query, database=database, max_rows=max_rows
         )
 
         response = {
@@ -177,6 +184,7 @@ def register_sql_tools(mcp: "FastMCP", sql_service: FabricSQLService):
             "data": result.data,
             "columns": result.columns,
             "row_count": result.row_count,
+            "truncated": result.truncated,
             "endpoint": sql_endpoint,
         }
 

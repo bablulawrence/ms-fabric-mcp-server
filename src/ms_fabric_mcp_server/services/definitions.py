@@ -39,10 +39,29 @@ def _version(envelope: dict) -> str:
     ).hexdigest()
 
 
+def _find(parts: dict[str, dict], path: str) -> str:
+    if path == "*.ipynb":
+        matches = [key for key in parts if key.endswith(".ipynb")]
+        if len(matches) == 1:
+            return matches[0]
+    if path not in parts:
+        raise FabricValidationError(
+            "path", path, "Expected exactly one matching definition part"
+        )
+    return path
+
+
 class DefinitionEditor:
     def __init__(self, items: FabricItemService):
         self.items = items
         self._locks = [RLock() for _ in range(64)]
+
+    def inspect(
+        self, workspace_id: str, item_id: str, path: str, format: str | None = None
+    ) -> tuple[dict, str]:
+        envelope = self.items.get_item_definition(workspace_id, item_id, format=format)
+        parts = _parts(envelope)
+        return _json(parts[_find(parts, path)]), _version(envelope)
 
     def edit(
         self,
@@ -65,8 +84,7 @@ class DefinitionEditor:
         with self._locks[hash((workspace_id, item_id)) % len(self._locks)]:
             original = read()
             parts = _parts(original)
-            if path not in parts:
-                raise FabricValidationError("item_id", item_id, f"Item has no {path}")
+            path = _find(parts, path)
             version = _version(original)
             current = _json(parts[path])
             desired = deepcopy(current)
@@ -91,6 +109,8 @@ class DefinitionEditor:
             if _version(read()) != version:
                 raise FabricError("Concurrent edit detected. Nothing was submitted.")
             payload = deepcopy(original["definition"])
+            if format:
+                payload["format"] = format
             payload["parts"] = [p for p in payload["parts"] if p["path"] != ".platform"]
             target = next(p for p in payload["parts"] if p["path"] == path)
             target["payload"] = base64.b64encode(

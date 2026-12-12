@@ -892,6 +892,9 @@ class FabricNotebookService:
                 return {
                     "status": "error",
                     "message": f"No Livy session found for job instance ID: {job_instance_id}",
+                    "error_code": "SESSION_NOT_FOUND",
+                    "workspace_id": workspace_id,
+                    "notebook_id": notebook.id,
                     "available_sessions": available_sessions,
                 }
 

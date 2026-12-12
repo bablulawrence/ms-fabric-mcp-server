@@ -774,8 +774,9 @@ class FabricItemService:
         if description:
             payload["description"] = description
 
-        # Add creation payload with enableSchemas
-        payload["creationPayload"] = {"enableSchemas": enable_schemas}
+        # Fabric accepts only true in creationPayload. Omit it for a legacy Lakehouse.
+        if enable_schemas:
+            payload["creationPayload"] = {"enableSchemas": True}
 
         try:
             response = self.client.make_api_request(
@@ -783,6 +784,7 @@ class FabricItemService:
                 f"workspaces/{workspace_id}/lakehouses",
                 payload=payload,
                 timeout=60,
+                wait_for_lro=True,
             )
 
             lakehouse_data = response.json()
