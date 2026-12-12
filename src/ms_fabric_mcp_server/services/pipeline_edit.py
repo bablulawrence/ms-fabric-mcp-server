@@ -30,6 +30,16 @@ class PipelineCopy(BaseModel):
     destination_table: str
     mode: Literal["Overwrite", "Append"]
 
+    @field_validator("source_type")
+    @classmethod
+    def schema_aware_source(cls, value: str) -> str:
+        if value.casefold() == "lakehousetablesource":
+            raise ValueError(
+                "Direct Lakehouse reads omit the source schema. Use the individual "
+                "Copy tool in SQL mode or supply a complete activity instead."
+            )
+        return value
+
     @field_validator(
         "name",
         "source_schema",
@@ -65,18 +75,26 @@ class PipelineCopy(BaseModel):
 
 
 def extend_pipeline(
-    content: dict, activities: list[dict], dependencies: dict[str, list[str]]
+    content: dict,
+    activities: list[dict],
+    dependencies: dict[str, list[str]],
+    *,
+    copies: list[dict] | None = None,
 ) -> list[str]:
     def invalid(reason: str) -> FabricValidationError:
         return FabricValidationError("activities", "batch", reason)
 
     existing = content.get("properties", {}).get("activities", [])
-    if not isinstance(existing, list) or not (activities or dependencies):
+    if not isinstance(existing, list) or not (activities or dependencies or copies):
         raise invalid("Expected a pipeline and at least one activity or dependency")
     by_name = {}
     changes = []
     additions = set()
-    for group, adding in ((existing, False), (activities, True)):
+    for group, adding, typed in (
+        (existing, False, False),
+        (activities, True, False),
+        (copies or [], True, True),
+    ):
         for activity in group:
             if not isinstance(activity, dict) or not isinstance(
                 activity.get("dependsOn", []), list
@@ -123,12 +141,14 @@ def extend_pipeline(
                 if name in by_name:
                     prior = deepcopy(by_name[name])
                     requested = deepcopy(activity)
+                    # Typed copies specify configuration only. All their edges
+                    # are managed separately by the additive dependency map.
                     managed = dependencies.get(name, [])
                     for entry in (prior, requested):
                         entry["dependsOn"] = [
                             d
                             for d in entry.get("dependsOn", [])
-                            if d.get("activity") not in managed
+                            if not typed and d.get("activity") not in managed
                         ]
                     if not same_json(prior, requested):
                         raise invalid(

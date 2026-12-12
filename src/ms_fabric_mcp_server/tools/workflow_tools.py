@@ -46,19 +46,21 @@ def register_workflow_tools(
     ) -> dict:
         """Add direct table copies, complete Fabric activities and success dependencies in one write.
 
-        Use copies for direct table loads into existing Lakehouse schemas with default policies.
+        Use copies for direct relational table loads into existing Lakehouse schemas with default policies.
+        For Lakehouse sources use the individual Copy tool in SQL mode or a complete activity.
         Use activities for complete activity JSON. Dependencies are additive. Map only activities
         gaining prerequisites to nonempty lists of prerequisite names. Omit independent activities.
         Preview first, then repeat with preview=false and the version as expected_version.
         Fabric cannot prevent a concurrent external write.
         """
-        additions = list(activities or [])
-        additions.extend(copy.activity(workspace_id) for copy in copies or [])
+        additions = [copy.activity(workspace_id) for copy in copies or []]
         return editor.edit(
             str(workspace_id),
             str(pipeline_id),
             "pipeline-content.json",
-            lambda content: extend_pipeline(content, additions, dependencies or {}),
+            lambda content: extend_pipeline(
+                content, activities or [], dependencies or {}, copies=additions
+            ),
             preview,
             expected_version,
         )

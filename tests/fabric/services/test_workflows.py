@@ -330,6 +330,7 @@ async def test_typed_copies_and_raw_activities_share_one_verified_edit():
         for bad in (
             {"dependencies": {"Publish": []}},
             {"copies": [dict(copy, source_type="PostgreSql")]},
+            {"copies": [dict(copy, source_type="LakehouseTableSource")]},
             {"copies": [dict(copy, destination_table=" ")]},
             {"copies": [dict(copy, source_sql_query="SELECT 1")]},
         ):
@@ -371,6 +372,27 @@ async def test_typed_copies_and_raw_activities_share_one_verified_edit():
         connection["externalReferences"]["connection"]
         == copy["destination_connection_id"]
     )
+
+
+def test_typed_copy_preserves_unrelated_prerequisites_on_extension_and_replay():
+    copy = {"name": "Load", "type": "Copy", "dependsOn": []}
+    doc = {
+        "properties": {
+            "activities": [{"name": name, "type": "Wait"} for name in ("A", "B")]
+        }
+    }
+    extend_pipeline(doc, [], {"Load": ["A"]}, copies=[copy])
+    assert extend_pipeline(doc, [], {"Load": ["B"]}, copies=[copy]) == [
+        "Require B before Load"
+    ]
+    assert not extend_pipeline(doc, [], {"Load": ["A"]}, copies=[copy])
+    edges = doc["properties"]["activities"][-1]["dependsOn"]
+    assert [edge["activity"] for edge in edges] == ["A", "B"]
+    with pytest.raises(FabricValidationError, match="Conflicting activity"):
+        extend_pipeline(doc, [copy], {"Load": ["A"]})
+    edges[0]["dependencyConditions"] = ["Failed"]
+    with pytest.raises(FabricValidationError, match="Conflicting condition"):
+        extend_pipeline(doc, [], {"Load": ["A"]}, copies=[copy])
 
 
 @pytest.mark.parametrize(
