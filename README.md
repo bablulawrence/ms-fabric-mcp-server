@@ -196,7 +196,7 @@ Copy `.env.example` to `.env` and customize as needed.
 
 Use `tools/list` to check what your installation exposes. The three SQL tools are optional.
 
-Use `--profile discovery` with FastMCP 3 to register a smaller visible tool set. Use `list_items(compact=true)` for up to 100 names, IDs and types per response. Keep the filters and compact setting unchanged when continuing. This reads a slice of a Fabric page, so a changing workspace can shift results.
+Use `--profile discovery` (10 read-only tools) or `--profile authoring` (focused batch editing, connections, diagnostics, DAX and SQL verification without overlapping legacy editors) with FastMCP 3 to reduce schema context for coding agents. `--profile all` remains the default for full compatibility. Use `list_items(compact=true)` for up to 100 names, IDs and types per response. Keep the filters and compact setting unchanged when continuing. This reads a slice of a Fabric page, so a changing workspace can shift results.
 
 ### Deployment
 
