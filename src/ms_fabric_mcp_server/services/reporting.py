@@ -7,18 +7,20 @@ from ..client.exceptions import FabricValidationError
 from .definitions import same_json
 
 
+def _normalize_expression(value: Any) -> Any:
+    if isinstance(value, list) and all(isinstance(v, str) for v in value):
+        value = "\n".join(value)
+    return value.replace("\r\n", "\n") if isinstance(value, str) else value
+
+
 def contains_fields(
     actual: Any, requested: Any, strict: bool = False, field: str = ""
 ) -> bool:
     """Permit generated lineage tags, not changes to unrelated model properties."""
     if field == "expression":
-
-        def lines(value: Any) -> Any:
-            if isinstance(value, list) and all(isinstance(v, str) for v in value):
-                value = "\n".join(value)
-            return value.replace("\r\n", "\n") if isinstance(value, str) else value
-
-        actual, requested = lines(actual), lines(requested)
+        actual, requested = _normalize_expression(actual), _normalize_expression(
+            requested
+        )
     if isinstance(requested, dict):
         if not isinstance(actual, dict):
             return False
@@ -69,9 +71,14 @@ def _add(rows: list[dict], entry: dict, label: str, changes: list[str]) -> None:
     prior = next((r for r in rows if r["name"].casefold() == name.casefold()), None)
     if prior is not None:
         if not contains_fields(prior, entry):
-            raise FabricValidationError(
-                label, name, "Object exists with different properties"
+            reason = (
+                "Measure already exists with different properties. Use measure_updates on "
+                "edit_semantic_model to change an existing measure's expression while preserving "
+                "its lineageTag and formatting."
+                if label == "measure"
+                else "Object exists with different properties"
             )
+            raise FabricValidationError(label, name, reason)
         return
     rows.append(entry)
     changes.append(f"Add {label} {name}")
@@ -83,11 +90,15 @@ def extend_model(
     relationships: list[dict],
     measures: dict[str, list[dict]],
     expressions: list[dict],
+    measure_updates: dict[str, dict[str, str]] | None = None,
 ) -> list[str]:
     model = bim["model"]
     changes = []
-    if not any((tables, relationships, measures, expressions)):
-        raise FabricValidationError("batch", "", "Supply model additions")
+    measure_updates = measure_updates or {}
+    if not any((tables, relationships, measures, expressions, measure_updates)):
+        raise FabricValidationError(
+            "batch", "", "Supply model additions or measure updates"
+        )
     tables = deepcopy(tables)
     measures = deepcopy(measures)
     for entry in tables:
@@ -109,6 +120,7 @@ def extend_model(
                     "relationship", side, "Unknown relationship table or column"
                 )
         _add(model.setdefault("relationships", []), rel, "relationship", changes)
+    added_measures: set[tuple[str, str]] = set()
     for table_name, group in measures.items():
         if table_name not in index or not group:
             raise FabricValidationError(
@@ -124,6 +136,56 @@ def extend_model(
             _add(
                 index[table_name].setdefault("measures", []), entry, "measure", changes
             )
+            added_measures.add((table_name, entry["name"].casefold()))
+    for table_name, updates in measure_updates.items():
+        if table_name not in index or not isinstance(updates, dict) or not updates:
+            raise FabricValidationError(
+                "measure_updates",
+                table_name,
+                "Expected a known table and nonempty measure updates map",
+            )
+        seen: set[str] = set()
+        existing = index[table_name].get("measures", [])
+        for measure_name, expression in updates.items():
+            if not isinstance(measure_name, str) or not measure_name.strip():
+                raise FabricValidationError(
+                    "measure_updates", "", "Each updated measure requires a name"
+                )
+            if not isinstance(expression, str) or not expression.strip():
+                raise FabricValidationError(
+                    "measure_updates",
+                    measure_name,
+                    "A nonblank DAX expression is required",
+                )
+            key = measure_name.casefold()
+            if key in seen:
+                raise FabricValidationError(
+                    "measure_updates",
+                    measure_name,
+                    "Duplicate measure update ignoring case",
+                )
+            if (table_name, key) in added_measures:
+                raise FabricValidationError(
+                    "measure_updates",
+                    measure_name,
+                    "Do not supply the same measure in both measures and measure_updates",
+                )
+            seen.add(key)
+            target = next(
+                (m for m in existing if m.get("name", "").casefold() == key), None
+            )
+            if target is None:
+                raise FabricValidationError(
+                    "measure_updates",
+                    measure_name,
+                    f"Measure '{measure_name}' not found on table '{table_name}'. Use measures to add a new measure.",
+                )
+            if _normalize_expression(target.get("expression")) == _normalize_expression(
+                expression
+            ):
+                continue
+            target["expression"] = expression
+            changes.append(f"Update measure {table_name}.{target['name']}")
     return changes
 
 

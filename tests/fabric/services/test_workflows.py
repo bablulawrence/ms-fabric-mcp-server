@@ -58,6 +58,133 @@ def test_combined_table_and_measure_replay_and_unrelated_changes():
     assert not contains_fields(doc, original, strict=True)
 
 
+@pytest.mark.asyncio
+async def test_edit_semantic_model_measure_updates_preserves_identity_and_replays():
+    from uuid import uuid4
+
+    from fastmcp import Client, FastMCP
+
+    from ms_fabric_mcp_server.tools.operations_tools import \
+        register_operations_tools
+
+    tag = "d77f34de-b574-4e2c-9c10-4839a9bbcabc"
+    bim = {
+        "compatibilityLevel": 1604,
+        "model": {
+            "tables": [
+                {
+                    "name": "Sales",
+                    "columns": [{"name": "Amount", "dataType": "double"}],
+                    "measures": [
+                        {"name": "Gross Sales", "expression": "SUM(Sales[Amount])"},
+                        {
+                            "name": "Net Sales",
+                            "expression": ["[Gross Sales]", "+ 0"],
+                            "formatString": "#,0.00",
+                            "displayFolder": "KPIs",
+                            "description": "Primary KPI",
+                            "lineageTag": tag,
+                        },
+                    ],
+                }
+            ]
+        },
+    }
+    items = Mock()
+    items.get_item_definition.return_value = definition(bim, "model.bim")
+
+    def save(ws, item, body):
+        items.get_item_definition.return_value = body
+
+    items.update_item_definition.side_effect = save
+    server = FastMCP("reporting")
+    register_operations_tools(server, DefinitionEditor(items))
+    ids = dict(workspace_id=str(uuid4()), semantic_model_id=str(uuid4()))
+
+    async with Client(server) as client:
+        for bad in (
+            {"measure_updates": {"Missing": {"Net Sales": "1"}}},
+            {"measure_updates": {"Sales": {}}},
+            {"measure_updates": {"Sales": {"Unknown": "1"}}},
+            {"measure_updates": {"Sales": {"Net Sales": "   "}}},
+            {"measure_updates": {"Sales": {"Net Sales": "1", "net sales": "2"}}},
+            {
+                "measures": {
+                    "Sales": [{"name": "Net Sales", "expression": "[Gross Sales]\n+ 0"}]
+                },
+                "measure_updates": {"Sales": {"Net Sales": "[Gross Sales] - 1"}},
+            },
+        ):
+            err = await client.call_tool(
+                "edit_semantic_model", {**ids, **bad}, raise_on_error=False
+            )
+            assert err.is_error
+        items.update_item_definition.assert_not_called()
+
+        conflict = await client.call_tool(
+            "edit_semantic_model",
+            {
+                **ids,
+                "measures": {
+                    "Sales": [{"name": "Net Sales", "expression": "[Gross Sales] - 1"}]
+                },
+            },
+            raise_on_error=False,
+        )
+        assert conflict.is_error and "measure_updates" in conflict.content[0].text
+
+        same = await client.call_tool(
+            "edit_semantic_model",
+            {
+                **ids,
+                "measure_updates": {"Sales": {"net sales": "[Gross Sales]\r\n+ 0"}},
+            },
+        )
+        assert same.structured_content["changes"] == []
+
+        req = {
+            **ids,
+            "measure_updates": {"Sales": {"Net Sales": "[Gross Sales] - [Returns]"}},
+        }
+        preview = await client.call_tool("edit_semantic_model", req)
+        assert preview.structured_content["changes"] == [
+            "Update measure Sales.Net Sales"
+        ]
+        assert not preview.structured_content["applied"]
+        applied = await client.call_tool(
+            "edit_semantic_model",
+            {
+                **req,
+                "preview": False,
+                "expected_version": preview.structured_content["version"],
+            },
+        )
+        assert applied.structured_content["applied"]
+        replay = await client.call_tool("edit_semantic_model", req)
+        assert replay.structured_content["changes"] == []
+
+    items.update_item_definition.assert_called_once()
+    saved_bim = json.loads(
+        base64.b64decode(
+            items.get_item_definition.return_value["definition"]["parts"][0]["payload"]
+        )
+    )
+    updated = saved_bim["model"]["tables"][0]["measures"][1]
+    assert updated == {
+        "name": "Net Sales",
+        "expression": "[Gross Sales] - [Returns]",
+        "formatString": "#,0.00",
+        "displayFolder": "KPIs",
+        "description": "Primary KPI",
+        "lineageTag": tag,
+    }
+    from ms_fabric_mcp_server.services.reporting import contains_fields
+
+    mutated = deepcopy(saved_bim)
+    mutated["model"]["tables"][0]["measures"][1]["lineageTag"] = "replaced-tag"
+    assert not contains_fields(mutated, saved_bim, strict=True)
+
+
 def test_model_expression_and_generated_annotation_normalization():
     from ms_fabric_mcp_server.services.reporting import contains_fields
 

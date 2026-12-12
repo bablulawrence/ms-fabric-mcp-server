@@ -228,7 +228,7 @@ In `dependencies`, map only activities gaining prerequisites to nonempty lists o
 
 `list_item_jobs` shows recent runs. `cancel_item_job` requests cancellation and does not claim that the job stopped. `item_schedules` lists schedules by default and supports explicit create, update and delete actions. `list_connections` returns selected metadata for available connections or the bindings of one item.
 
-`edit_semantic_model` previews additive TMSL changes. `get_report_definition` lists report parts or returns their contents. `create_report` takes a Fabric definition with a `definition.pbir` binding. `add_report_pages` extends reports stored in `report.json`, not split PBIR. For both editors, pass the preview version as `expected_version` with `preview=false` to write.
+`edit_semantic_model` previews additive TMSL changes and in-place measure expression updates via `measure_updates` (`{table: {measure: dax}}`), preserving existing `lineageTag`, formatting and unrelated content. `get_report_definition` lists report parts or returns their contents. `create_report` takes a Fabric definition with a `definition.pbir` binding. `add_report_pages` extends reports stored in `report.json`, not split PBIR. For both editors, pass the preview version as `expected_version` with `preview=false` to write.
 
 Use `search_catalog` for discovery and `inspect_onelake` for Delta schemas, tables and columns without starting Spark. Use `list_shortcuts` and `create_onelake_shortcut` for internal references. `get_notebook_cells` lists cell indexes and optionally source. `edit_notebook_cells` accepts an index to source map, previews by default and requires the preview version for writes. `diagnose_notebook_run` includes timing and optional driver output.
 

@@ -141,7 +141,7 @@ def register_operations_tools(mcp: FastMCP, editor: DefinitionEditor) -> None:
             "enabled": result["enabled"],
         }
 
-    @mcp.tool(title="Extend Semantic Model")
+    @mcp.tool(title="Edit Semantic Model")
     @handle_tool_errors
     def edit_semantic_model(
         workspace_id: UUID,
@@ -152,8 +152,9 @@ def register_operations_tools(mcp: FastMCP, editor: DefinitionEditor) -> None:
         expressions: list[dict] | None = None,
         preview: bool = True,
         expected_version: str | None = None,
+        measure_updates: dict[str, dict[str, str]] | None = None,
     ) -> dict:
-        """Add named TMSL objects. Key measures by table name. Preview first, then pass expected_version and preview=false. Refresh and query DAX separately."""
+        """Add named TMSL objects or update existing measure DAX expressions in place. Key measures and measure_updates ({table: {measure: dax}}) by table name. measure_updates preserves lineageTag, formatting, folder and unrelated content without uploading the full model. Preview first, then pass expected_version and preview=false. Refresh and query DAX separately."""
         return editor.edit(
             str(workspace_id),
             str(semantic_model_id),
@@ -164,6 +165,7 @@ def register_operations_tools(mcp: FastMCP, editor: DefinitionEditor) -> None:
                 relationships or [],
                 measures or {},
                 expressions or [],
+                measure_updates or {},
             ),
             preview,
             expected_version,
