@@ -19,6 +19,8 @@ from ..services import (FabricDataflowService, FabricItemService,
                         FabricPipelineService, FabricPowerBIService,
                         FabricSemanticModelService, FabricSQLService,
                         FabricWorkspaceService)
+from ..services.definitions import DefinitionEditor
+from ..services.resolver import ResourceResolver
 from .dataflow_tools import register_dataflow_tools
 from .item_tools import register_item_tools
 from .job_tools import register_job_tools
@@ -29,6 +31,7 @@ from .pipeline_tools import register_pipeline_tools
 from .powerbi_tools import register_powerbi_tools
 from .semantic_model_tools import register_semantic_model_tools
 from .sql_tools import register_sql_tools
+from .workflow_tools import register_workflow_tools
 from .workspace_tools import register_workspace_tools
 
 logger = logging.getLogger(__name__)
@@ -142,7 +145,12 @@ def register_fabric_tools(mcp: "FastMCP"):
     else:
         logger.info("SQL tools not registered (pyodbc not available)")
     register_livy_tools(mcp, livy_service)
-    register_pipeline_tools(mcp, pipeline_service, workspace_service, item_service)
+    resolver = ResourceResolver(workspace_service, item_service)
+    fabric_client.invalidate_names = resolver.clear
+    register_workflow_tools(mcp, resolver, DefinitionEditor(item_service))
+    register_pipeline_tools(
+        mcp, pipeline_service, workspace_service, item_service, resolver
+    )
     register_dataflow_tools(mcp, dataflow_service, workspace_service, item_service)
     register_semantic_model_tools(mcp, semantic_model_service)
     register_powerbi_tools(mcp, powerbi_service)

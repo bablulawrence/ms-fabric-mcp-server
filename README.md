@@ -194,7 +194,11 @@ Copy `.env.example` to `.env` and customize as needed.
 
 ## Available Tools
 
-The server provides **58 core tools** and **3 optional SQL tools** (61 total). Use `tools/list` to check what your installation exposes.
+Use `tools/list` to check what your installation exposes. The three SQL tools are optional.
+
+`resolve_item` resolves exact workspace and item names to IDs. The server caches successful lookups for 30 seconds. Use `refresh=true` after external changes. `get_pipeline_definition` also accepts `workspace_id` and `pipeline_id` instead of names.
+
+`edit_pipeline` adds activities and success dependencies in one write. Send complete activity objects and a `dependencies` map from each target name to its prerequisite names. Preview is the default. To apply, repeat the request with `preview=false` and the returned `version` as `expected_version`. The server checks the definition again before writing and verifies the saved content. Fabric does not make this check atomic. Avoid concurrent writers. Check any pending operation before repeating a request.
 
 | Tool Group | Count | Tools |
 |------------|-------|-------|

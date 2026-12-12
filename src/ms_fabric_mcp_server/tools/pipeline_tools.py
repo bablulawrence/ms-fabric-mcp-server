@@ -8,12 +8,14 @@ creating pipelines with Copy Activities for data ingestion.
 
 import logging
 from typing import TYPE_CHECKING, Any, Dict, Optional
+from uuid import UUID
 
 if TYPE_CHECKING:
     from fastmcp import FastMCP
 
 from ..services import (FabricItemService, FabricPipelineService,
                         FabricWorkspaceService)
+from ..services.resolver import ResourceResolver
 from .base import (format_error_response, format_success_response,
                    handle_tool_errors, log_tool_invocation)
 
@@ -25,6 +27,7 @@ def register_pipeline_tools(
     pipeline_service: FabricPipelineService,
     workspace_service: FabricWorkspaceService,
     item_service: FabricItemService,
+    resolver: Optional[ResourceResolver] = None,
 ):
     """Register pipeline management MCP tools.
 
@@ -693,12 +696,15 @@ def register_pipeline_tools(
     @mcp.tool(title="Get Pipeline Definition")
     @handle_tool_errors
     def get_pipeline_definition(
-        workspace_name: str,
-        pipeline_name: str,
+        workspace_name: Optional[str] = None,
+        pipeline_name: Optional[str] = None,
         format: Optional[str] = None,
         save_to_path: Optional[str] = None,
+        workspace_id: Optional[UUID] = None,
+        pipeline_id: Optional[UUID] = None,
+        refresh: bool = False,
     ) -> dict:
-        """Get a Fabric pipeline definition (decoded JSON).
+        """Get decoded JSON using either both names or both IDs. Set refresh to bypass name caching.
 
         Parameters:
             workspace_name: The display name of the workspace containing the pipeline.
@@ -722,50 +728,56 @@ def register_pipeline_tools(
             f"Fetching definition for pipeline '{pipeline_name}' in workspace '{workspace_name}'"
         )
 
-        workspace_id = workspace_service.resolve_workspace_id(workspace_name)
-        workspace = workspace_service.get_workspace_by_id(workspace_id)
-        pipeline = item_service.get_item_by_name(
-            workspace_id, pipeline_name, "DataPipeline"
-        )
-
+        if (
+            workspace_id
+            and pipeline_id
+            and workspace_name is None
+            and pipeline_name is None
+        ):
+            ws_id, pipe_id = str(workspace_id), str(pipeline_id)
+        elif (
+            workspace_name
+            and pipeline_name
+            and workspace_id is None
+            and pipeline_id is None
+        ):
+            if resolver and not (
+                len(workspace_name) == 36 and workspace_name.count("-") == 4
+            ):
+                ws_id, pipe_id = resolver.resolve(
+                    workspace_name, pipeline_name, "DataPipeline", refresh
+                )
+            else:
+                ws_id = workspace_service.resolve_workspace_id(workspace_name)
+                workspace_name = workspace_service.get_workspace_by_id(
+                    ws_id
+                ).display_name
+                pipe_id = item_service.get_item_by_name(
+                    ws_id, pipeline_name, "DataPipeline"
+                ).id
+        else:
+            return format_error_response(
+                "Provide both names or both IDs, not a mixture.", "VALIDATION_ERROR"
+            )
         definition_result = pipeline_service.get_pipeline_definition(
-            workspace_id=workspace_id,
-            pipeline_id=pipeline.id,
+            workspace_id=ws_id,
+            pipeline_id=pipe_id,
             format=format,
             save_to_path=save_to_path,
         )
 
-        if save_to_path is not None:
-            result = {
-                "status": "success",
-                "pipeline_id": pipeline.id,
-                "pipeline_name": pipeline.display_name,
-                "workspace_name": workspace.display_name,
-                "workspace_id": workspace_id,
-                **definition_result,
-            }
-            logger.info(
-                f"Pipeline definition saved for {pipeline.display_name} ({pipeline.id})"
-            )
-            return result
-
-        result = {
+        return {
             "status": "success",
-            "pipeline_id": pipeline.id,
-            "pipeline_name": pipeline.display_name,
-            "workspace_name": workspace.display_name,
-            "workspace_id": workspace_id,
-            "pipeline_content_json": definition_result["pipeline_content_json"],
+            "pipeline_id": pipe_id,
+            "pipeline_name": pipeline_name,
+            "workspace_name": workspace_name,
+            "workspace_id": ws_id,
+            **{
+                key: value
+                for key, value in definition_result.items()
+                if value is not None
+            },
         }
-
-        platform = definition_result.get("platform")
-        if platform is not None:
-            result["platform"] = platform
-
-        logger.info(
-            f"Pipeline definition fetched successfully for {pipeline.display_name} ({pipeline.id})"
-        )
-        return result
 
     @mcp.tool(title="Update Pipeline Definition")
     @handle_tool_errors

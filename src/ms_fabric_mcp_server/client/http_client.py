@@ -4,7 +4,7 @@
 
 import logging
 import time
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Callable, Dict, Iterator, Optional
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import requests
@@ -60,6 +60,7 @@ class FabricClient:
             config: Configuration settings for the client
         """
         self.config = config
+        self.invalidate_names: Callable[[], None] | None = None
         self._credential = None
         self._session = None
         self._tracer = None
@@ -308,6 +309,12 @@ class FabricClient:
                 timeout=timeout,
             )
 
+            if (
+                self.invalidate_names
+                and method.upper() not in ("GET", "HEAD")
+                and not urlsplit(endpoint).path.endswith("/getDefinition")
+            ):
+                self.invalidate_names()
             logger.debug(f"Response: {response.status_code}")
 
             # Add response attributes to span if available
@@ -402,6 +409,10 @@ class FabricClient:
             state = response.json()
             status = state.get("status")
             if status == "Succeeded":
+                if self.invalidate_names and not urlsplit(endpoint).path.endswith(
+                    "/getDefinition"
+                ):
+                    self.invalidate_names()
                 if not response.headers.get("Location"):
                     if urlsplit(endpoint).path.endswith(
                         ("/items", "/dataPipelines", "/dataflows")

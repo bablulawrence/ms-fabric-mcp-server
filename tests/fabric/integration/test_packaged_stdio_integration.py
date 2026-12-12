@@ -173,7 +173,24 @@ async def test_packaged_wheel_supports_copilot_stdio_sequence(
             },
         )
         tool_names = {tool["name"] for tool in tools_response["result"]["tools"]}
-        assert "list_workspaces" in tool_names
+        while cursor := tools_response["result"].get("nextCursor"):
+            tools_response = await _request(
+                process,
+                {
+                    "jsonrpc": "2.0",
+                    "id": 100 + len(tool_names),
+                    "method": "tools/list",
+                    "params": {"cursor": cursor},
+                },
+            )
+            names = {tool["name"] for tool in tools_response["result"]["tools"]}
+            assert names and names.isdisjoint(tool_names)
+            tool_names.update(names)
+        assert {
+            "list_workspaces",
+            "edit_pipeline",
+            "upload_lakehouse_file",
+        } <= tool_names
 
         invalid = await _request(
             process,
