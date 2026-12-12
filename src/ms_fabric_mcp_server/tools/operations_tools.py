@@ -123,7 +123,7 @@ def register_operations_tools(mcp: FastMCP, editor: DefinitionEditor) -> None:
         - action="test": requires connection_id; returns Online/Offline status and upstream errors.
         - action="types": optional connection_type (returns full parameter schema for that connector) and optional gateway_id.
         - action="gateways": list accessible gateways (omits publicKey).
-        - action="create": creates a ShareableCloud connection. For Basic/Key/SharedAccessSignature/ServicePrincipal, pass local environment variable NAMES in credential_env_vars rather than raw secrets. OAuth2 and on-premises gateway creation require Fabric Portal.
+        - action="create": creates a ShareableCloud connection. Call action="types" with connection_type first to get the exact creation_method and parameter schemas (each parameter requires {name, dataType, value}). For Basic/Key/SharedAccessSignature/ServicePrincipal, pass local environment variable NAMES in credential_env_vars rather than raw secrets. OAuth2 and on-premises gateway creation require Fabric Portal.
         - action="delete": requires connection_id.
         """
         create_args = (
