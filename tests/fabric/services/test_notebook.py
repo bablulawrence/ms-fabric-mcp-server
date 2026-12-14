@@ -1263,6 +1263,72 @@ class TestFabricNotebookService:
         assert result["status"] == "success"
         assert result["log_content"] == "line1\nline2"
 
+    def test_get_notebook_driver_logs_shares_retry_deadline(
+        self,
+        notebook_service,
+        mock_item_service,
+        mock_workspace_service,
+        mock_fabric_client,
+    ):
+        """Metadata and content retries share one bounded deadline."""
+        mock_workspace_service.resolve_workspace_id.return_value = "workspace-123"
+        notebook = FabricItem(
+            id="nb-1",
+            display_name="Notebook",
+            type="Notebook",
+            workspace_id="workspace-123",
+        )
+        mock_item_service.get_item_by_name.return_value = notebook
+        notebook_service.get_notebook_run_details = Mock(
+            return_value={
+                "status": "success",
+                "workspace_id": "workspace-123",
+                "workspace_name": "Workspace",
+                "notebook_name": "Notebook",
+                "job_instance_id": "job-1",
+                "notebook_id": "nb-1",
+                "execution_summary": {
+                    "livy_id": "livy-1",
+                    "spark_application_id": "app-1",
+                },
+            }
+        )
+        mock_fabric_client.make_api_request.side_effect = [
+            FabricAPIError(404, "meta 1"),
+            FabricAPIError(404, "meta 2"),
+            FabricAPIError(404, "meta 3"),
+            FabricAPIError(404, "meta 4"),
+            _make_response(200, {"sizeInBytes": 123}),
+            FabricAPIError(404, "content 1"),
+            FabricAPIError(404, "content 2"),
+            FabricAPIError(404, "content 3"),
+            FabricAPIError(404, "content 4"),
+            FabricAPIError(404, "content 5"),
+        ]
+        clock = [0.0]
+        sleeps = []
+
+        def fake_sleep(seconds: float) -> None:
+            sleeps.append(seconds)
+            clock[0] += seconds
+
+        with (
+            patch(
+                "ms_fabric_mcp_server.services.notebook.time.monotonic",
+                side_effect=lambda: clock[0],
+            ),
+            patch(
+                "ms_fabric_mcp_server.services.notebook.time.sleep",
+                side_effect=fake_sleep,
+            ),
+        ):
+            result = notebook_service.get_notebook_driver_logs(
+                "Workspace", "Notebook", "job-1"
+            )
+
+        assert result["status"] == "error"
+        assert sum(sleeps) <= 35.0
+
     # ── File-path round-trip tests ──────────────────────────────────────
 
     def test_load_notebook_from_file_success(self, notebook_service, tmp_path):

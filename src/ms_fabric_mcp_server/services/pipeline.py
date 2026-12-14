@@ -475,7 +475,7 @@ class FabricPipelineService:
 
     @staticmethod
     def _resolve_source_type(source_type: str, source_access_mode: str) -> str:
-        if source_access_mode == "sql":
+        if source_access_mode == "sql" and source_type == "LakehouseTableSource":
             return "AzureSqlSource"
         return source_type
 
@@ -525,7 +525,18 @@ class FabricPipelineService:
             },
         }
         if source_access_mode == "sql" and source_sql_query:
-            source_settings["sqlReaderQuery"] = source_sql_query
+            query_key = (
+                "query"
+                if effective_source_type
+                in {
+                    "PostgreSqlSource",
+                    "AzurePostgreSqlSource",
+                    "MySqlSource",
+                    "AzureMySqlSource",
+                }
+                else "sqlReaderQuery"
+            )
+            source_settings[query_key] = source_sql_query
 
         copy_activity = {
             "name": "CopyDataToLakehouse",
@@ -1413,8 +1424,10 @@ class FabricPipelineService:
                 raise FabricValidationError(
                     "source_connection_id",
                     source_connection_id,
-                    "SQL copy mode requires a Lakehouse connection ID. "
-                    "SQL analytics endpoint connections are not supported.",
+                    "SQL analytics endpoint connections are not supported as Copy "
+                    "Activity sources. For Lakehouse-to-Lakehouse reads, use a "
+                    "Spark notebook or OneLake shortcut, or provide complete "
+                    "activity JSON with source connectionSettings.",
                 )
             raise
         except Exception as exc:

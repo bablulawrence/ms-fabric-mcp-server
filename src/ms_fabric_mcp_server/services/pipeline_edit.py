@@ -35,8 +35,10 @@ class PipelineCopy(BaseModel):
     def schema_aware_source(cls, value: str) -> str:
         if value.casefold() == "lakehousetablesource":
             raise ValueError(
-                "Direct Lakehouse reads omit the source schema. Use the individual "
-                "Copy tool in SQL mode or supply a complete activity instead."
+                "Typed copies target external relational sources. For "
+                "Lakehouse-to-Lakehouse reads, prefer a Spark notebook or "
+                "OneLake shortcut, or supply complete activity JSON with "
+                "source connectionSettings."
             )
         return value
 

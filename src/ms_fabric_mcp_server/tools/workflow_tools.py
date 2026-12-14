@@ -47,7 +47,7 @@ def register_workflow_tools(
         """Add direct table copies, complete Fabric activities and success dependencies in one write.
 
         Use copies for direct relational table loads into existing Lakehouse schemas with default policies.
-        For Lakehouse sources use the individual Copy tool in SQL mode or a complete activity.
+        For Lakehouse-to-Lakehouse reads, prefer a Spark notebook or OneLake shortcut, or pass complete activity JSON with source connectionSettings.
         Use activities for complete activity JSON. Dependencies are additive. Map only activities
         gaining prerequisites to nonempty lists of prerequisite names. Omit independent activities.
         Preview first, then repeat with preview=false and the version as expected_version.

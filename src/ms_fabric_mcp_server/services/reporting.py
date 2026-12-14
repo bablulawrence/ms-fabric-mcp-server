@@ -14,7 +14,11 @@ def _normalize_expression(value: Any) -> Any:
 
 
 def contains_fields(
-    actual: Any, requested: Any, strict: bool = False, field: str = ""
+    actual: Any,
+    requested: Any,
+    strict: bool = False,
+    field: str = "",
+    path: tuple[str, ...] = (),
 ) -> bool:
     """Permit generated lineage tags, not changes to unrelated model properties."""
     if field == "expression":
@@ -27,7 +31,7 @@ def contains_fields(
         if strict:
             extras = actual.keys() - requested.keys() - {"lineageTag"}
             if (
-                field == "visualContainer"
+                path == ("sections", "[]", "visualContainers", "[]")
                 and "z" in extras
                 and type(actual["z"]) in (int, float)
                 and actual["z"] == 0
@@ -35,11 +39,17 @@ def contains_fields(
                 extras = extras - {"z"}
             if extras - {"annotations"} or (
                 "annotations" in extras
-                and not contains_fields(actual["annotations"], [], True, "annotations")
+                and not contains_fields(
+                    actual["annotations"],
+                    [],
+                    True,
+                    "annotations",
+                    path + ("annotations",),
+                )
             ):
                 return False
         return all(
-            k in actual and contains_fields(actual[k], v, strict, k)
+            k in actual and contains_fields(actual[k], v, strict, k, path + (k,))
             for k, v in requested.items()
         )
     if isinstance(requested, list):
@@ -60,12 +70,13 @@ def contains_fields(
             if strict and (have.keys() - want.keys() - allowed_extras):
                 return False
             return all(
-                k in have and contains_fields(have[k], v, strict)
+                k in have
+                and contains_fields(have[k], v, strict, "", path + ("[]",))
                 for k, v in want.items()
             )
-        item_field = "visualContainer" if field == "visualContainers" else ""
         return len(actual) == len(requested) and all(
-            contains_fields(a, b, strict, item_field) for a, b in zip(actual, requested)
+            contains_fields(a, b, strict, "", path + ("[]",))
+            for a, b in zip(actual, requested)
         )
     if type(actual) in (int, float) and type(requested) in (int, float):
         return actual == requested

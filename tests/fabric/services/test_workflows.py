@@ -232,6 +232,16 @@ def test_report_readback_uses_names_and_ordinals_not_transport_order():
     assert contains_fields(fabric_saved, requested_page, strict=True)
     fabric_saved["sections"][0]["visualContainers"][0]["z"] = 5.0
     assert not contains_fields(fabric_saved, requested_page, strict=True)
+    assert not contains_fields(
+        {"metadata": {"visualContainer": {"x": 1, "z": 0.0}}},
+        {"metadata": {"visualContainer": {"x": 1}}},
+        strict=True,
+    )
+    assert not contains_fields(
+        {"metadata": {"visualContainers": [{"x": 1, "z": 0.0}]}},
+        {"metadata": {"visualContainers": [{"x": 1}]}},
+        strict=True,
+    )
 
 
 def test_job_controls_and_connection_projection():

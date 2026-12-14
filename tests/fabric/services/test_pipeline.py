@@ -338,6 +338,54 @@ class TestFabricPipelineService:
         assert source["datasetSettings"]["type"] == "AzureSqlTable"
         assert source["sqlReaderQuery"] == "SELECT 1"
 
+        sql_server_def = pipeline_service._build_copy_activity(
+            workspace_id="workspace-123",
+            source_type="SqlServerSource",
+            source_connection_id="source-conn-123",
+            source_schema="Application",
+            source_table="Cities",
+            destination_lakehouse_id="lakehouse-456",
+            destination_connection_id="dest-conn-789",
+            destination_table="application_cities",
+            table_action_option="Overwrite",
+            apply_v_order=True,
+            timeout="01:00:00",
+            retry=0,
+            retry_interval_seconds=30,
+            source_access_mode="sql",
+            source_sql_query="SELECT CityID, CityName FROM Application.Cities",
+        )
+        sql_server_source = sql_server_def["typeProperties"]["source"]
+        assert sql_server_source["type"] == "SqlServerSource"
+        assert sql_server_source["datasetSettings"]["type"] == "SqlServerTable"
+        assert (
+            sql_server_source["sqlReaderQuery"]
+            == "SELECT CityID, CityName FROM Application.Cities"
+        )
+
+        pg_def = pipeline_service._build_copy_activity(
+            workspace_id="workspace-123",
+            source_type="PostgreSqlSource",
+            source_connection_id="source-conn-123",
+            source_schema="public",
+            source_table="orders",
+            destination_lakehouse_id="lakehouse-456",
+            destination_connection_id="dest-conn-789",
+            destination_table="orders",
+            table_action_option="Overwrite",
+            apply_v_order=True,
+            timeout="01:00:00",
+            retry=0,
+            retry_interval_seconds=30,
+            source_access_mode="sql",
+            source_sql_query="SELECT order_id FROM public.orders",
+        )
+        pg_source = pg_def["typeProperties"]["source"]
+        assert pg_source["type"] == "PostgreSqlSource"
+        assert pg_source["datasetSettings"]["type"] == "PostgreSqlTable"
+        assert pg_source["query"] == "SELECT order_id FROM public.orders"
+        assert "sqlReaderQuery" not in pg_source
+
     def test_get_source_dataset_type_mapping(self, pipeline_service):
         """Known source types map to dataset types."""
         assert (
@@ -1048,7 +1096,7 @@ class TestFabricPipelineService:
             400, "datasource type SqlAnalyticsEndpoint is invalid"
         )
 
-        with pytest.raises(FabricValidationError, match="Lakehouse connection ID"):
+        with pytest.raises(FabricValidationError, match="SQL analytics endpoint"):
             pipeline_service.add_copy_activity_to_pipeline(
                 workspace_id="ws-1",
                 pipeline_name="Pipe",

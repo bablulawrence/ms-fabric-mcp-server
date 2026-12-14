@@ -1208,19 +1208,29 @@ class FabricNotebookService:
                     "message": f"Could not find Livy session or Spark application ID for job {job_instance_id}",
                 }
 
+            # Share one retry budget across metadata and content requests so
+            # transient 404s never stack past typical MCP client timeouts.
+            retry_budget_seconds = 35.0
+            deadline = time.monotonic() + retry_budget_seconds
+            retry_delays = (2.0, 4.0, 8.0, 10.0, 11.0)
+
             def _request_driver_log(endpoint: str, request_name: str):
                 # Spark can take 10-30s after a terminal state to flush driver logs.
-                retry_delays = (2, 4, 8, 12, 16)
                 for attempt in range(1, len(retry_delays) + 2):
                     try:
                         return self.client.make_api_request("GET", endpoint)
                     except FabricAPIError as exc:
-                        if exc.status_code != 404 or attempt > len(retry_delays):
+                        remaining = deadline - time.monotonic()
+                        if (
+                            exc.status_code != 404
+                            or attempt > len(retry_delays)
+                            or remaining <= 0
+                        ):
                             raise
-                        delay_seconds = retry_delays[attempt - 1]
+                        delay_seconds = min(retry_delays[attempt - 1], remaining)
                         logger.info(
                             f"{request_name} not ready yet "
-                            f"(attempt {attempt}/{len(retry_delays) + 1}); retrying in {delay_seconds}s"
+                            f"(attempt {attempt}/{len(retry_delays) + 1}); retrying in {delay_seconds:.1f}s"
                         )
                         time.sleep(delay_seconds)
 
