@@ -7,7 +7,11 @@ from fastmcp import FastMCP
 
 from ..client.exceptions import FabricValidationError
 from ..services.definitions import DefinitionEditor
-from ..services.engineering import delta_metadata, replace_sources
+from ..services.engineering import (
+    delta_metadata,
+    extract_error_excerpt,
+    replace_sources,
+)
 from ..services.lakehouse_files import FabricLakehouseFileService
 from ..services.notebook import FabricNotebookService
 from .base import handle_tool_errors
@@ -215,7 +219,7 @@ def register_engineering_tools(
         job_instance_id: str,
         include_logs: bool = False,
     ) -> dict:
-        """Return queue and run times, Spark IDs and failure details. Optionally include the last 40 driver stdout lines."""
+        """Return queue and run times, Spark IDs and failure details. Optionally include error excerpt and recent driver stdout lines."""
         result = notebooks.get_notebook_run_details(
             workspace_name, notebook_name, job_instance_id
         )
@@ -243,10 +247,15 @@ def register_engineering_tools(
             logs = notebooks.driver_logs_for_run(
                 result,
                 log_type="stdout",
-                max_lines=40,
+                max_lines=500,
             )
             if logs["status"] == "success":
-                response["log_tail"] = logs["log_content"][-8192:]
+                raw = logs["log_content"]
+                excerpt = extract_error_excerpt(raw)
+                if excerpt:
+                    response["error_excerpt"] = excerpt
+                tail_lines = raw.splitlines()[-80:]
+                response["log_tail"] = "\n".join(tail_lines)[-8192:]
             else:
                 response["log_error"] = logs["message"]
         return response

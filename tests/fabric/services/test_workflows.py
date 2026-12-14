@@ -603,14 +603,26 @@ def test_diagnosis_reads_logs_for_the_same_resolved_run():
     notebooks.get_notebook_run_details.return_value = details
     notebooks.driver_logs_for_run.return_value = {
         "status": "success",
-        "log_content": "trace",
+        "log_content": (
+            "Spark session available\n"
+            "---------------------------------------------------------------------------\n"
+            "AnalysisException Traceback (most recent call last)\n"
+            "Cell In[12], line 12\n"
+            "AnalysisException: UNRESOLVED_COLUMN CategoryName\n"
+            "Calling LA appender v2 Stop...\n"
+            + "\n".join(f"shutdown-hook-0 noise line {i}" for i in range(90))
+            + "\nEnd of LogType:stdout\n"
+        ),
     }
     register_engineering_tools(mcp, Mock(), Mock(), notebooks)
     result = tools["diagnose_notebook_run"]("Lab", "Test", "job", True)
-    assert result["log_tail"] == "trace"
+    assert "UNRESOLVED_COLUMN CategoryName" in result["error_excerpt"]
+    assert "Cell In[12], line 12" in result["error_excerpt"]
+    assert "shutdown-hook-0" not in result["error_excerpt"]
+    assert "End of LogType:stdout" in result["log_tail"]
     notebooks.get_notebook_run_details.assert_called_once_with("Lab", "Test", "job")
     notebooks.driver_logs_for_run.assert_called_once_with(
-        details, log_type="stdout", max_lines=40
+        details, log_type="stdout", max_lines=500
     )
 
 
