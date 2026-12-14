@@ -191,12 +191,16 @@ def register_pipeline_tools(
         Parameters:
             workspace_name: The display name of the workspace containing the pipeline.
             pipeline_name: Name of the existing pipeline to update.
-            source_type: Exact Fabric source type. Use SqlServerSource for SQL Server,
-                PostgreSqlSource for gateway PostgreSQL and AzurePostgreSqlSource
-                for Azure Database for PostgreSQL.
-            source_connection_id: Fabric workspace connection ID for source database.
-                For `source_access_mode="sql"` with `LakehouseTableSource`, use a
-                Lakehouse connection ID (not a SQL analytics endpoint connection).
+            source_type: Exact Fabric source type for an external source. Use
+                SqlServerSource for SQL Server, AzureSqlSource for Azure SQL,
+                PostgreSqlSource for gateway PostgreSQL, and AzurePostgreSqlSource
+                for Azure Database for PostgreSQL. For Lakehouse-to-Lakehouse reads
+                or transforms, prefer a Spark notebook or OneLake shortcut; if a
+                Lakehouse Copy Activity is needed, pass full activity JSON with
+                source `connectionSettings` (`workspaceId` and `artifactId`) via
+                `edit_pipeline(activities=...)` or `add_activity_to_pipeline`.
+            source_connection_id: Fabric workspace connection ID for the external
+                source database.
             source_table_schema: Schema name of the source table (e.g., "public", "dbo").
             source_table_name: Name of the source table (e.g., "movie").
             destination_lakehouse_id: Workspace artifact ID of the destination Lakehouse.
@@ -204,6 +208,8 @@ def register_pipeline_tools(
             destination_table_name: Name for the destination table in Lakehouse.
             activity_name: Optional custom name for the activity (default: auto-generated).
             source_access_mode: Source access mode ("direct" or "sql"). Default is "direct".
+                Use "sql" with `source_sql_query` to run a custom SELECT against a SQL
+                source (e.g., to filter rows or exclude/cast unsupported columns).
             source_sql_query: Optional SQL query for sql access mode.
             table_action_option: Table action option (default: "Append", options: "Append", "Overwrite").
             apply_v_order: Apply V-Order optimization (default: True).
@@ -257,20 +263,20 @@ def register_pipeline_tools(
                 activity_name="CopyCustomersData"
             )
 
-            # SQL fallback mode (use when direct Lakehouse copy fails with
-            # "datasource type Lakehouse is invalid" error):
+            # SQL query mode against an external SQL source (e.g., to filter rows
+            # or cast/exclude unsupported column types):
             result = add_copy_activity_to_pipeline(
                 workspace_name="Analytics Workspace",
                 pipeline_name="My_Existing_Pipeline",
-                source_type="LakehouseTableSource",
-                source_connection_id=lakehouse_conn_id,  # Lakehouse connection ID
+                source_type="AzureSqlSource",
+                source_connection_id="12345678-1234-1234-1234-123456789abc",
                 source_table_schema="dbo",
                 source_table_name="fact_sale",
                 destination_lakehouse_id=lakehouse_id,
                 destination_connection_id=lakehouse_conn_id,
-                destination_table_name="fact_sale_copy",
+                destination_table_name="fact_sale_filtered",
                 source_access_mode="sql",
-                source_sql_query="SELECT * FROM dbo.fact_sale"  # optional
+                source_sql_query="SELECT SaleKey, TotalExcludingTax FROM dbo.fact_sale"
             )
 
             # Medallion bronze landing on a schema-enabled Lakehouse:

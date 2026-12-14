@@ -43,8 +43,8 @@ Use the values from `.env.integration`:
 - Lakehouse: `FABRIC_TEST_LAKEHOUSE_NAME`
 - SQL database: `FABRIC_TEST_SQL_DATABASE`
 - Optional pipeline copy inputs (source/destination connection, table, schema)
-  - Optional SQL endpoint connection for SQL fallback:
-    - `FABRIC_TEST_SOURCE_SQL_CONNECTION_ID`
+  - Optional custom SQL query for `source_access_mode="sql"` against an external SQL source:
+    - `FABRIC_TEST_SOURCE_SQL_QUERY`
 - Optional pipeline dataflow inputs:
   - `FABRIC_TEST_DATAFLOW_NAME`
   - `FABRIC_TEST_DATAFLOW_WORKSPACE_NAME` (if different from test workspace)
@@ -147,20 +147,20 @@ Notes:
      - `FABRIC_TEST_SOURCE_TABLE`
      - `FABRIC_TEST_DEST_CONNECTION_ID`
      - `FABRIC_TEST_DEST_TABLE_NAME`
-   - SQL fallback example (use Lakehouse connection, not SQL Analytics endpoint):
+   - Optional SQL query mode example (for an external SQL source such as `SqlServerSource` or `AzureSqlSource`; for Lakehouse-to-Lakehouse reads, use a Spark notebook or full `activities` JSON with `connectionSettings`):
      ```
      add_copy_activity_to_pipeline(
        workspace_name=...,
        pipeline_name=...,
-       source_type="LakehouseTableSource",
-       source_connection_id=FABRIC_TEST_SOURCE_SQL_CONNECTION_ID,  # Fabric connection ID
+       source_type=FABRIC_TEST_SOURCE_TYPE,
+       source_connection_id=FABRIC_TEST_SOURCE_CONNECTION_ID,
        source_table_schema=FABRIC_TEST_SOURCE_SCHEMA,
        source_table_name=FABRIC_TEST_SOURCE_TABLE,
        destination_lakehouse_id=...,
        destination_connection_id=FABRIC_TEST_DEST_CONNECTION_ID,
        destination_table_name=FABRIC_TEST_DEST_TABLE_NAME,
        source_access_mode="sql",
-       source_sql_query="SELECT * FROM dbo.fact_sale"  # optional
+       source_sql_query=FABRIC_TEST_SOURCE_SQL_QUERY  # optional custom SELECT
      )
      ```
 4. `add_notebook_activity_to_pipeline` (use the notebook created earlier; set `depends_on_activity_name`)
