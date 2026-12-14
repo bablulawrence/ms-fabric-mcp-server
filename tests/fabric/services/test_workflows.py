@@ -622,8 +622,67 @@ def test_diagnosis_reads_logs_for_the_same_resolved_run():
     assert "End of LogType:stdout" in result["log_tail"]
     notebooks.get_notebook_run_details.assert_called_once_with("Lab", "Test", "job")
     notebooks.driver_logs_for_run.assert_called_once_with(
-        details, log_type="stdout", max_lines=500
+        details, log_type="stdout", max_lines=None
     )
+
+
+def test_extract_error_excerpt_edge_cases():
+    from ms_fabric_mcp_server.services.engineering import extract_error_excerpt
+
+    # 1. Pre-shutdown notebook error must not be shadowed by shutdown-hook/atexit errors or NEE lines.
+    shadowed = "\n".join(
+        [
+            "Traceback (most recent call last):",
+            "  File 'cell1.py', line 2",
+            "ValueError: bad schema",
+            "Calling LA appender v2 Stop...",
+            "shutdown-hook-0 ERROR cleanup failed",
+            "Traceback (most recent call last):",
+            "  File 'atexit.py', line 9",
+            "RuntimeError: teardown error",
+            "2026-12-14 INFO NEE.TextReaderFactory.Register -> Registering",
+            "End of LogType:stdout",
+        ]
+    )
+    ex1 = extract_error_excerpt(shadowed)
+    assert ex1 is not None
+    assert "ValueError: bad schema" in ex1
+    assert "teardown error" not in ex1
+    assert "NEE.TextReaderFactory" not in ex1
+
+    # 2. Fallback marker scan must keep the exception line even when AsyncAppender noise precedes it.
+    preceded = "\n".join(
+        [
+            "Spark session available",
+            "AsyncAppender-Dispatcher-Thread-0 WARN noise",
+            "AnalysisException: UNRESOLVED_COLUMN CategoryName",
+            "Calling LA appender v2 Stop...",
+            "shutdown-hook-0 noise",
+            "org.apache.spark.SparkException: listener failed during shutdown",
+        ]
+    )
+    ex2 = extract_error_excerpt(preceded)
+    assert ex2 is not None
+    assert "AnalysisException: UNRESOLVED_COLUMN CategoryName" in ex2
+    assert "AsyncAppender-Dispatcher-Thread" not in ex2
+    assert "shutdown-hook-0" not in ex2
+
+    # 3. Long Py4J traceback stays strictly <= max_chars and retains the Py4JJavaError line.
+    long_log = "\n".join(
+        ["Traceback (most recent call last):", "Cell In[1], line 4"]
+        + [f"  File 'frame_{i}.py', line {i}, in fn_{i}: {'x' * 70}" for i in range(40)]
+        + ["Py4JJavaError: An error occurred while calling o99.saveAsTable: AnalysisException: bad col"]
+        + [f"    at org.apache.spark.sql.Exec.run(Exec.scala:{i}) {'y' * 70}" for i in range(40)]
+    )
+    ex3 = extract_error_excerpt(long_log, max_chars=4096)
+    assert ex3 is not None
+    assert len(ex3) <= 4096
+    assert "Py4JJavaError:" in ex3
+
+    # 4. Small max_chars never produces negative-slice overflow.
+    ex4 = extract_error_excerpt(long_log, max_chars=30)
+    assert ex4 is not None
+    assert len(ex4) <= 30
 
 
 def test_cell_reads_expose_counts_without_output_bodies():

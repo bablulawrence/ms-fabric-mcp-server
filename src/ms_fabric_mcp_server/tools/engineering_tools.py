@@ -247,7 +247,7 @@ def register_engineering_tools(
             logs = notebooks.driver_logs_for_run(
                 result,
                 log_type="stdout",
-                max_lines=500,
+                max_lines=None,
             )
             if logs["status"] == "success":
                 raw = logs["log_content"]

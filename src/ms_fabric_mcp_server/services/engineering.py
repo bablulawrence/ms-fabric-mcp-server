@@ -72,12 +72,18 @@ def replace_sources(notebook: dict, replacements: dict[str, str]) -> list[str]:
     return changes
 
 
-_SHUTDOWN_NOISE = (
+_SHUTDOWN_TRAILER = (
     "Calling LA appender",
     "shutdown-hook-",
-    "AsyncAppender-Dispatcher-Thread",
     "AsyncAppender.close",
+    "NEE.TextReaderFactory",
+    "NEE.JsonReaderFactory",
+    "NEE  ->",
     "End of LogType:",
+)
+_NOISE_LINES = _SHUTDOWN_TRAILER + (
+    "AsyncAppender-Dispatcher-Thread",
+    "SecureStoreAsyncAppender",
 )
 _ERROR_MARKERS = (
     "AnalysisException:",
@@ -97,36 +103,93 @@ _ERROR_MARKERS = (
 )
 
 
-def extract_error_excerpt(log_content: str, max_chars: int = 4096) -> str | None:
-    """Extract the last Python/Spark traceback or exception before Fabric shutdown noise."""
-    if not log_content:
-        return None
-    lines = log_content.splitlines()
-    start = None
-    for idx in range(len(lines) - 1, -1, -1):
-        if "Traceback (most recent call last)" in lines[idx]:
-            start = idx - 1 if idx > 0 and lines[idx - 1].startswith("-----") else idx
-            break
-    if start is None:
-        for idx in range(len(lines) - 1, -1, -1):
-            line = lines[idx]
-            if any(noise in line for noise in _SHUTDOWN_NOISE):
-                continue
-            if any(marker in line for marker in _ERROR_MARKERS):
-                start = max(0, idx - 5)
-                break
-    if start is None:
-        return None
-    end = len(lines)
-    for idx in range(start + 1, len(lines)):
-        if any(noise in lines[idx] for noise in _SHUTDOWN_NOISE):
-            end = idx
-            break
-    excerpt = "\n".join(lines[start:end]).strip()
-    if not excerpt:
+def _trim_excerpt(lines: list[str], max_chars: int) -> str | None:
+    excerpt = "\n".join(lines).strip()
+    if not excerpt or max_chars <= 0:
         return None
     if len(excerpt) <= max_chars:
         return excerpt
-    head = max_chars // 2 - 20
-    tail = max_chars - head - 18
-    return f"{excerpt[:head]}\n... (truncated) ...\n{excerpt[-tail:]}"
+    sep = "\n... (truncated) ...\n"
+    if max_chars <= len(sep):
+        return excerpt[-max_chars:]
+    budget = max_chars - len(sep)
+    # Locate the first exception line so a long middle stack cannot hide it.
+    err_pos = None
+    offset = 0
+    for line in lines:
+        if any(marker in line for marker in _ERROR_MARKERS):
+            err_pos = offset
+            break
+        offset += len(line) + 1
+    if err_pos is not None:
+        tail_from_err = excerpt[err_pos:]
+        if len(tail_from_err) <= budget:
+            head_len = budget - len(tail_from_err)
+            if head_len > 0:
+                return f"{excerpt[:head_len]}{sep}{tail_from_err}"
+            return tail_from_err[:max_chars]
+        # Exception section itself is longer than budget: keep brief header + exception start.
+        head_len = min(budget // 3, err_pos)
+        rem = budget - head_len
+        if head_len > 0:
+            return f"{excerpt[:head_len]}{sep}{tail_from_err[:rem]}"
+        return tail_from_err[:max_chars]
+    head_len = budget // 2
+    tail_len = budget - head_len
+    return f"{excerpt[:head_len]}{sep}{excerpt[-tail_len:]}"
+
+
+def _find_error_lines(lines: list[str]) -> list[str] | None:
+    tb_start = None
+    for idx in range(len(lines) - 1, -1, -1):
+        if "Traceback (most recent call last)" in lines[idx]:
+            tb_start = idx - 1 if idx > 0 and lines[idx - 1].startswith("-----") else idx
+            break
+    if tb_start is not None:
+        end = len(lines)
+        for idx in range(tb_start + 1, len(lines)):
+            if any(noise in lines[idx] for noise in _SHUTDOWN_TRAILER):
+                end = idx
+                break
+        return lines[tb_start:end]
+
+    match_idx = None
+    for idx in range(len(lines) - 1, -1, -1):
+        line = lines[idx]
+        if any(noise in line for noise in _NOISE_LINES):
+            continue
+        if any(marker in line for marker in _ERROR_MARKERS):
+            match_idx = idx
+            break
+    if match_idx is None:
+        return None
+    start = match_idx
+    for idx in range(match_idx - 1, max(-1, match_idx - 6), -1):
+        if any(noise in lines[idx] for noise in _NOISE_LINES):
+            break
+        start = idx
+    end = len(lines)
+    for idx in range(match_idx + 1, len(lines)):
+        if any(noise in lines[idx] for noise in _NOISE_LINES):
+            end = idx
+            break
+    return lines[start:end]
+
+
+def extract_error_excerpt(log_content: str, max_chars: int = 4096) -> str | None:
+    """Extract the last Python/Spark traceback or exception before Fabric shutdown noise."""
+    if not log_content or max_chars <= 0:
+        return None
+    lines = log_content.splitlines()
+    # Identify the shutdown trailer first so teardown errors cannot shadow the notebook failure.
+    trailer_idx = len(lines)
+    for idx, line in enumerate(lines):
+        if any(marker in line for marker in _SHUTDOWN_TRAILER):
+            trailer_idx = idx
+            break
+    chosen = _find_error_lines(lines[:trailer_idx])
+    if chosen is None and trailer_idx < len(lines):
+        chosen = _find_error_lines(lines)
+    if not chosen:
+        return None
+    return _trim_excerpt(chosen, max_chars)
