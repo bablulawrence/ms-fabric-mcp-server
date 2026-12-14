@@ -1247,7 +1247,9 @@ class TestFabricNotebookService:
             }
         )
         mock_fabric_client.make_api_request.side_effect = [
-            FabricAPIError(404, "metadata not ready"),
+            FabricAPIError(404, "metadata not ready 1"),
+            FabricAPIError(404, "metadata not ready 2"),
+            FabricAPIError(404, "metadata not ready 3"),
             _make_response(200, {"sizeInBytes": 123}),
             FabricAPIError(404, "content not ready"),
             _make_response(200, text="line1\nline2"),

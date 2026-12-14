@@ -26,6 +26,13 @@ def contains_fields(
             return False
         if strict:
             extras = actual.keys() - requested.keys() - {"lineageTag"}
+            if (
+                field == "visualContainer"
+                and "z" in extras
+                and type(actual["z"]) in (int, float)
+                and actual["z"] == 0
+            ):
+                extras = extras - {"z"}
             if extras - {"annotations"} or (
                 "annotations" in extras
                 and not contains_fields(actual["annotations"], [], True, "annotations")
@@ -56,8 +63,9 @@ def contains_fields(
                 k in have and contains_fields(have[k], v, strict)
                 for k, v in want.items()
             )
+        item_field = "visualContainer" if field == "visualContainers" else ""
         return len(actual) == len(requested) and all(
-            contains_fields(a, b, strict) for a, b in zip(actual, requested)
+            contains_fields(a, b, strict, item_field) for a, b in zip(actual, requested)
         )
     if type(actual) in (int, float) and type(requested) in (int, float):
         return actual == requested

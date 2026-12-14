@@ -1209,17 +1209,18 @@ class FabricNotebookService:
                 }
 
             def _request_driver_log(endpoint: str, request_name: str):
-                max_attempts = 3
-                for attempt in range(1, max_attempts + 1):
+                # Spark can take 10-30s after a terminal state to flush driver logs.
+                retry_delays = (2, 4, 8, 12, 16)
+                for attempt in range(1, len(retry_delays) + 2):
                     try:
                         return self.client.make_api_request("GET", endpoint)
                     except FabricAPIError as exc:
-                        if exc.status_code != 404 or attempt == max_attempts:
+                        if exc.status_code != 404 or attempt > len(retry_delays):
                             raise
-                        delay_seconds = 2 ** (attempt - 1)
+                        delay_seconds = retry_delays[attempt - 1]
                         logger.info(
                             f"{request_name} not ready yet "
-                            f"(attempt {attempt}/{max_attempts}); retrying in {delay_seconds}s"
+                            f"(attempt {attempt}/{len(retry_delays) + 1}); retrying in {delay_seconds}s"
                         )
                         time.sleep(delay_seconds)
 

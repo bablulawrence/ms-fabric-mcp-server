@@ -210,6 +210,29 @@ def test_report_readback_uses_names_and_ordinals_not_transport_order():
     saved["sections"][0]["ordinal"] = 0
     assert not contains_fields(saved, original, strict=True)
 
+    # Fabric fills default z=0.0 on new report.json visualContainers when omitted.
+    requested_page = {
+        "sections": [
+            {
+                "name": "Refunds",
+                "visualContainers": [{"x": 10, "y": 10, "height": 120, "width": 250}],
+            }
+        ]
+    }
+    fabric_saved = {
+        "sections": [
+            {
+                "name": "Refunds",
+                "visualContainers": [
+                    {"x": 10.0, "y": 10.0, "z": 0.0, "height": 120.0, "width": 250.0}
+                ],
+            }
+        ]
+    }
+    assert contains_fields(fabric_saved, requested_page, strict=True)
+    fabric_saved["sections"][0]["visualContainers"][0]["z"] = 5.0
+    assert not contains_fields(fabric_saved, requested_page, strict=True)
+
 
 def test_job_controls_and_connection_projection():
     from ms_fabric_mcp_server.tools.operations_tools import \
