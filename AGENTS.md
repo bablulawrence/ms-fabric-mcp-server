@@ -7,20 +7,21 @@
 - `pytest -k test_name`: run specific test
 - `black src tests && isort src tests`: format code
 - `bandit -r src`: security linting
-- `uvx ms-fabric-mcp-server`: run MCP server locally (stdio)
+- `uvx ms-fabric-mcp-server`: run MCP server locally (stdio; supports `--profile all|authoring|discovery`)
 
 ## Tech Stack
 - **Python:** 3.11+ (CI tests 3.11, 3.12, 3.13)
-- **MCP Framework:** FastMCP 2.10+
+- **MCP Framework:** FastMCP 2.10+ (<4; profiles require FastMCP 3.x)
 - **Models:** Pydantic 2.0+
 - **Auth:** Azure Identity DefaultAzureCredential
 - **Build:** Hatchling (via uv)
 
 ## Project Structure
 - `src/ms_fabric_mcp_server/` – Main package
+  - `cli.py` – CLI entrypoint and `--profile` filtering (`all`, `authoring`, `discovery`)
   - `client/` – HTTP client, config, exceptions
-  - `services/` – Business logic (workspace, notebook, job, livy, SQL, pipeline, powerbi, semantic_model)
-  - `tools/` – MCP tool definitions wrapping services
+  - `services/` – Business logic (`workspace`, `item`, `resolver`, `lakehouse_files`, `notebook`, `job`, `livy`, `sql`, `pipeline`, `pipeline_edit`, `dataflow`, `powerbi`, `semantic_model`, `reporting`, `engineering`, `connections`, `definitions`, `deployment`)
+  - `tools/` – MCP tool definitions wrapping services (83 tools: 80 core + 3 optional SQL)
   - `models/` – Pydantic data models
 - `tests/` – pytest suite (`tests/fabric/` for Fabric-specific tests)
 - `docs/` – Design docs and testing notes

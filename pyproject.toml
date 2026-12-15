@@ -51,6 +51,11 @@ dev = [
 [project.scripts]
 ms-fabric-mcp-server = "ms_fabric_mcp_server.cli:main"
 
+[project.urls]
+Homepage = "https://github.com/bablulawrence/ms-fabric-mcp-server"
+Repository = "https://github.com/bablulawrence/ms-fabric-mcp-server"
+Issues = "https://github.com/bablulawrence/ms-fabric-mcp-server/issues"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
