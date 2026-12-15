@@ -264,7 +264,12 @@ def register_semantic_model_tools(
         semantic_model_name: Optional[str] = None,
         semantic_model_id: Optional[str] = None,
     ) -> dict:
-        """Delete measures from a table in an existing semantic model."""
+        """Delete measures from a table in an existing semantic model.
+
+        Do not delete and recreate a measure to change its DAX expression. Deletion
+        replaces its lineageTag and can break downstream reports. Use edit_semantic_model
+        with measure_updates to update an existing expression in place.
+        """
         log_tool_invocation(
             "delete_measures_from_semantic_model",
             workspace_name=workspace_name,
@@ -344,7 +349,11 @@ def register_semantic_model_tools(
         decode_model_bim: bool = False,
         save_to_path: Optional[str] = None,
     ) -> dict:
-        """Get semantic model definition parts in the requested format."""
+        """Get semantic model definition parts in the requested format.
+
+        For TMSL models, set decode_model_bim=True to return decoded model_bim_json
+        directly without manual Base64 decoding.
+        """
         log_tool_invocation(
             "get_semantic_model_definition",
             workspace_name=workspace_name,
@@ -417,7 +426,12 @@ def register_semantic_model_tools(
             workspace_name: The display name of the workspace.
             semantic_model_name: Name of the semantic model (optional if ID provided).
             semantic_model_id: ID of the semantic model (optional if name provided).
-            definition: Definition dict to upload. Mutually exclusive with *definition_file_path*.
+            definition: Full Fabric envelope `get_result["definition"]` (shape
+                `{"definition": {"parts": [...]}}`) from get_semantic_model_definition
+                after editing `get_result["definition"]["definition"]["parts"]`.
+                Mutually exclusive with *definition_file_path*. For changing an
+                existing measure expression in place, prefer edit_semantic_model
+                with measure_updates.
             definition_file_path: Local file path to a definition JSON file.
                 Mutually exclusive with *definition*.
 
@@ -434,14 +448,14 @@ def register_semantic_model_tools(
 
         if definition is not None and definition_file_path is not None:
             return format_error_response(
-                "VALIDATION_ERROR",
                 "Provide either definition or definition_file_path, not both.",
+                "VALIDATION_ERROR",
             )
 
         if definition is None and definition_file_path is None:
             return format_error_response(
-                "VALIDATION_ERROR",
                 "Provide either definition or definition_file_path.",
+                "VALIDATION_ERROR",
             )
 
         if definition_file_path is not None:

@@ -105,6 +105,8 @@ def mock_fabric_config():
     config.BASE_URL = "https://api.fabric.microsoft.com/v1"
     config.SCOPES = ["https://api.fabric.microsoft.com/.default"]
     config.API_CALL_TIMEOUT = 30
+    config.POWERBI_BASE_URL = "https://api.powerbi.com/v1.0/myorg"
+    config.LRO_WAIT_TIMEOUT = 300
     config.MAX_RETRIES = 3
     config.RETRY_BACKOFF = 1.0
     config.LIVY_SESSION_WAIT_TIMEOUT = 300

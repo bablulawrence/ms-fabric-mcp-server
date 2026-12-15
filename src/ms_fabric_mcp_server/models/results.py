@@ -174,6 +174,7 @@ class QueryResult(FabricOperationResult):
     )
     columns: List[str] = Field(default_factory=list, description="Column names")
     row_count: int = Field(default=0, description="Number of rows returned")
+    truncated: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 

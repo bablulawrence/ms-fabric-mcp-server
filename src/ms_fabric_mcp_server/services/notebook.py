@@ -12,6 +12,8 @@ from typing import Any, Dict, List, Optional, Union
 
 from ..client.exceptions import (FabricAPIError, FabricError,
                                  FabricItemNotFoundError,
+                                 FabricOperationPendingError,
+                                 FabricOperationResultError,
                                  FabricValidationError)
 from ..client.http_client import FabricClient
 from ..models.item import FabricItem
@@ -190,66 +192,14 @@ class FabricNotebookService:
 
         return definition
 
-    @staticmethod
-    def _parse_retry_after(headers: Dict[str, Any], default: int = 5) -> int:
-        """Safely parse Retry-After header with fallback default."""
-        value = headers.get("Retry-After", default)
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return default
-
     def _get_notebook_definition_response(
         self, workspace_id: str, notebook_id: str
     ) -> Dict[str, Any]:
         response = self.client.make_api_request(
             "POST",
             f"workspaces/{workspace_id}/items/{notebook_id}/getDefinition?format=ipynb",
+            wait_for_lro=True,
         )
-
-        if response.status_code == 202:
-            location = response.headers.get("Location")
-            retry_after = self._parse_retry_after(response.headers, 5)
-
-            if not location:
-                raise FabricError("No Location header in 202 response")
-
-            max_retries = 30
-            for _ in range(max_retries):
-                time.sleep(retry_after)
-                poll_response = self.client.make_api_request("GET", location)
-                if poll_response.status_code == 200:
-                    op_result = poll_response.json()
-                    if op_result.get("status") == "Succeeded":
-                        result_response = self.client.make_api_request(
-                            "GET",
-                            f"{location}/result",
-                        )
-                        if result_response.status_code == 200:
-                            return result_response.json()
-                        raise FabricAPIError(
-                            result_response.status_code,
-                            f"Failed to get definition result: {result_response.text}",
-                        )
-                    if op_result.get("status") == "Failed":
-                        error_msg = op_result.get("error", {}).get(
-                            "message", "Unknown error"
-                        )
-                        raise FabricError(f"Operation failed: {error_msg}")
-
-                    retry_after = self._parse_retry_after(poll_response.headers, 5)
-                    continue
-
-                if poll_response.status_code == 202:
-                    retry_after = self._parse_retry_after(poll_response.headers, 5)
-                    continue
-
-                raise FabricAPIError(
-                    poll_response.status_code,
-                    f"Failed to poll operation: {poll_response.text}",
-                )
-
-            raise FabricError("Timeout waiting for notebook definition")
 
         definition_response = response.json()
         if definition_response is None:
@@ -399,6 +349,8 @@ class FabricNotebookService:
                 message=f"Notebook '{notebook_name}' created successfully",
             )
 
+        except (FabricOperationPendingError, FabricOperationResultError):
+            raise
         except (
             FabricItemNotFoundError,
             FabricValidationError,
@@ -579,6 +531,7 @@ class FabricNotebookService:
                 "POST",
                 f"workspaces/{workspace_id}/items/{notebook.id}/updateDefinition",
                 payload=update_payload,
+                wait_for_lro=True,
             )
 
             logger.info(
@@ -592,6 +545,8 @@ class FabricNotebookService:
                 workspace_id=workspace_id,
             )
 
+        except (FabricOperationPendingError, FabricOperationResultError):
+            raise
         except (FabricItemNotFoundError, FabricValidationError, FabricAPIError) as exc:
             logger.error(f"Notebook update failed: {exc}")
             return UpdateNotebookResult(status="error", message=str(exc))
@@ -923,25 +878,24 @@ class FabricNotebookService:
                 job_instance_id=job_instance_id,
             )
 
-            # List Livy sessions for the notebook
-            response = self.client.make_api_request(
-                "GET", f"workspaces/{workspace_id}/notebooks/{notebook.id}/livySessions"
-            )
-
-            sessions = response.json().get("value", [])
-
-            # Find the session matching the job instance ID
-            matching_session = None
-            for session in sessions:
-                if session.get("jobInstanceId") == job_instance_id:
-                    matching_session = session
+            endpoint = f"workspaces/{workspace_id}/notebooks/{notebook.id}/livySessions"
+            available_sessions = 0
+            for sessions, _ in self.client.iter_pages(endpoint):
+                available_sessions += len(sessions)
+                matching_session = next(
+                    (s for s in sessions if s.get("jobInstanceId") == job_instance_id),
+                    None,
+                )
+                if matching_session:
                     break
-
-            if not matching_session:
+            else:
                 return {
                     "status": "error",
                     "message": f"No Livy session found for job instance ID: {job_instance_id}",
-                    "available_sessions": len(sessions),
+                    "error_code": "SESSION_NOT_FOUND",
+                    "workspace_id": workspace_id,
+                    "notebook_id": notebook.id,
+                    "available_sessions": available_sessions,
                 }
 
             # Get detailed session info
@@ -1003,7 +957,9 @@ class FabricNotebookService:
             return {
                 "status": "success",
                 "message": f"Run details retrieved for job instance {job_instance_id}",
+                "workspace_id": workspace_id,
                 "workspace_name": workspace_name,
+                "job_instance_id": job_instance_id,
                 "notebook_name": notebook_name,
                 "notebook_id": notebook.id,
                 "session": session_details,
@@ -1053,7 +1009,12 @@ class FabricNotebookService:
             raise original_exc
 
     def list_notebook_runs(
-        self, workspace_name: str, notebook_name: str, limit: Optional[int] = None
+        self,
+        workspace_name: str,
+        notebook_name: str,
+        limit: Optional[int] = None,
+        single_page: bool = False,
+        continuation_token: Optional[str] = None,
     ) -> Dict[str, Any]:
         """List all Livy sessions (run history) for a notebook.
 
@@ -1085,6 +1046,11 @@ class FabricNotebookService:
                     print(f"{session['job_instance_id']}: {session['state']}")
             ```
         """
+        paged = single_page or continuation_token is not None
+        if paged and limit is not None:
+            raise FabricValidationError(
+                "limit", str(limit), "Use either limit or page controls, not both."
+            )
         logger.info(
             f"Listing runs for notebook '{notebook_name}' "
             f"in workspace '{workspace_name}'"
@@ -1099,12 +1065,12 @@ class FabricNotebookService:
                 workspace_id, notebook_name, "Notebook"
             )
 
-            # List Livy sessions for the notebook
-            response = self.client.make_api_request(
-                "GET", f"workspaces/{workspace_id}/notebooks/{notebook.id}/livySessions"
-            )
-
-            sessions = response.json().get("value", [])
+            endpoint = f"workspaces/{workspace_id}/notebooks/{notebook.id}/livySessions"
+            pages = self.client.iter_pages(endpoint, continuation_token)
+            if paged:
+                sessions, next_token = next(pages)
+            else:
+                sessions = [session for page, _ in pages for session in page]
 
             # Build session summaries
             session_summaries = []
@@ -1140,6 +1106,7 @@ class FabricNotebookService:
                 "notebook_id": notebook.id,
                 "sessions": session_summaries,
                 "total_count": len(sessions),
+                **({"continuation_token": next_token} if paged else {}),
             }
 
         except FabricItemNotFoundError as exc:
@@ -1209,25 +1176,27 @@ class FabricNotebookService:
             f"job instance '{job_instance_id}'"
         )
 
+        if log_type not in ("stdout", "stderr"):
+            return {
+                "status": "error",
+                "message": f"Invalid log_type '{log_type}'. Must be 'stdout' or 'stderr'.",
+            }
+        details = self.get_notebook_run_details(
+            workspace_name, notebook_name, job_instance_id
+        )
+        if details.get("status") != "success":
+            return details
+        return self.driver_logs_for_run(details, log_type, max_lines)
+
+    def driver_logs_for_run(
+        self, exec_details: Dict[str, Any], log_type: str, max_lines: Optional[int]
+    ) -> Dict[str, Any]:
+        """Read logs using the details already resolved for this job."""
+        if log_type not in ("stdout", "stderr"):
+            return {"status": "error", "message": "Expected stdout or stderr."}
         try:
-            # Validate log_type
-            if log_type not in ("stdout", "stderr"):
-                return {
-                    "status": "error",
-                    "message": f"Invalid log_type '{log_type}'. Must be 'stdout' or 'stderr'.",
-                }
-
-            # Resolve workspace ID
-            workspace_id = self.workspace_service.resolve_workspace_id(workspace_name)
-
-            # First, get the run details to find the Livy session and Spark app ID
-            exec_details = self.get_notebook_run_details(
-                workspace_name, notebook_name, job_instance_id
-            )
-
-            if exec_details.get("status") != "success":
-                return exec_details
-
+            workspace_id = exec_details["workspace_id"]
+            job_instance_id = exec_details["job_instance_id"]
             summary = exec_details.get("execution_summary", {})
             livy_id = summary.get("livy_id")
             spark_app_id = summary.get("spark_application_id")
@@ -1239,18 +1208,29 @@ class FabricNotebookService:
                     "message": f"Could not find Livy session or Spark application ID for job {job_instance_id}",
                 }
 
+            # Share one retry budget across metadata and content requests so
+            # transient 404s never stack past typical MCP client timeouts.
+            retry_budget_seconds = 35.0
+            deadline = time.monotonic() + retry_budget_seconds
+            retry_delays = (2.0, 4.0, 8.0, 10.0, 11.0)
+
             def _request_driver_log(endpoint: str, request_name: str):
-                max_attempts = 3
-                for attempt in range(1, max_attempts + 1):
+                # Spark can take 10-30s after a terminal state to flush driver logs.
+                for attempt in range(1, len(retry_delays) + 2):
                     try:
                         return self.client.make_api_request("GET", endpoint)
                     except FabricAPIError as exc:
-                        if exc.status_code != 404 or attempt == max_attempts:
+                        remaining = deadline - time.monotonic()
+                        if (
+                            exc.status_code != 404
+                            or attempt > len(retry_delays)
+                            or remaining <= 0
+                        ):
                             raise
-                        delay_seconds = 2 ** (attempt - 1)
+                        delay_seconds = min(retry_delays[attempt - 1], remaining)
                         logger.info(
                             f"{request_name} not ready yet "
-                            f"(attempt {attempt}/{max_attempts}); retrying in {delay_seconds}s"
+                            f"(attempt {attempt}/{len(retry_delays) + 1}); retrying in {delay_seconds:.1f}s"
                         )
                         time.sleep(delay_seconds)
 
@@ -1291,8 +1271,8 @@ class FabricNotebookService:
             return {
                 "status": "success",
                 "message": f"Successfully retrieved {log_type} logs",
-                "workspace_name": workspace_name,
-                "notebook_name": notebook_name,
+                "workspace_name": exec_details["workspace_name"],
+                "notebook_name": exec_details["notebook_name"],
                 "job_instance_id": job_instance_id,
                 "spark_application_id": spark_app_id,
                 "livy_id": livy_id,

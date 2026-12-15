@@ -2,7 +2,7 @@
 
 import base64
 import json
-from unittest.mock import Mock
+from unittest.mock import DEFAULT, Mock
 
 import pytest
 
@@ -47,6 +47,13 @@ class TestFabricPipelineService:
     @pytest.fixture
     def pipeline_service(self, mock_client, mock_workspace_service, mock_item_service):
         """Create a FabricPipelineService instance with mocked dependencies."""
+
+        def persist_update(method, endpoint, **kwargs):
+            if endpoint.split("?")[0].endswith("/updateDefinition"):
+                mock_item_service.get_item_definition.return_value = kwargs["payload"]
+            return DEFAULT
+
+        mock_client.make_api_request.side_effect = persist_update
         return FabricPipelineService(
             mock_client, mock_workspace_service, mock_item_service
         )
@@ -330,6 +337,54 @@ class TestFabricPipelineService:
         assert source["type"] == "AzureSqlSource"
         assert source["datasetSettings"]["type"] == "AzureSqlTable"
         assert source["sqlReaderQuery"] == "SELECT 1"
+
+        sql_server_def = pipeline_service._build_copy_activity(
+            workspace_id="workspace-123",
+            source_type="SqlServerSource",
+            source_connection_id="source-conn-123",
+            source_schema="Application",
+            source_table="Cities",
+            destination_lakehouse_id="lakehouse-456",
+            destination_connection_id="dest-conn-789",
+            destination_table="application_cities",
+            table_action_option="Overwrite",
+            apply_v_order=True,
+            timeout="01:00:00",
+            retry=0,
+            retry_interval_seconds=30,
+            source_access_mode="sql",
+            source_sql_query="SELECT CityID, CityName FROM Application.Cities",
+        )
+        sql_server_source = sql_server_def["typeProperties"]["source"]
+        assert sql_server_source["type"] == "SqlServerSource"
+        assert sql_server_source["datasetSettings"]["type"] == "SqlServerTable"
+        assert (
+            sql_server_source["sqlReaderQuery"]
+            == "SELECT CityID, CityName FROM Application.Cities"
+        )
+
+        pg_def = pipeline_service._build_copy_activity(
+            workspace_id="workspace-123",
+            source_type="PostgreSqlSource",
+            source_connection_id="source-conn-123",
+            source_schema="public",
+            source_table="orders",
+            destination_lakehouse_id="lakehouse-456",
+            destination_connection_id="dest-conn-789",
+            destination_table="orders",
+            table_action_option="Overwrite",
+            apply_v_order=True,
+            timeout="01:00:00",
+            retry=0,
+            retry_interval_seconds=30,
+            source_access_mode="sql",
+            source_sql_query="SELECT order_id FROM public.orders",
+        )
+        pg_source = pg_def["typeProperties"]["source"]
+        assert pg_source["type"] == "PostgreSqlSource"
+        assert pg_source["datasetSettings"]["type"] == "PostgreSqlTable"
+        assert pg_source["query"] == "SELECT order_id FROM public.orders"
+        assert "sqlReaderQuery" not in pg_source
 
     def test_get_source_dataset_type_mapping(self, pipeline_service):
         """Known source types map to dataset types."""
@@ -620,6 +675,47 @@ class TestFabricPipelineService:
         assert payload[1]["path"] == ".platform"
         assert _decode_payload(payload[1]["payload"]) == platform
 
+    def test_pipeline_metadata_must_match(self, pipeline_service, mock_item_service):
+        content = {"properties": {"activities": []}}
+        mock_item_service.get_item_definition.side_effect = [
+            {
+                "definition": {
+                    "parts": [
+                        {
+                            "path": "pipeline-content.json",
+                            "payload": pipeline_service._encode_definition(content),
+                        },
+                        {
+                            "path": ".platform",
+                            "payload": pipeline_service._encode_definition(
+                                {"metadata": {"description": "old"}}
+                            ),
+                        },
+                    ]
+                }
+            }
+        ]
+        with pytest.raises(FabricError, match="saved metadata"):
+            pipeline_service.update_pipeline_definition(
+                "ws",
+                "pipe",
+                content,
+                {"metadata": {"description": "new"}},
+                update_metadata=True,
+            )
+
+    def test_pipeline_readback_mismatch(
+        self, pipeline_service, mock_item_service, mock_client
+    ):
+        mock_item_service.get_item_definition.side_effect = [
+            {"definition": {"parts": []}}
+        ]
+        with pytest.raises(FabricError, match="Could not verify"):
+            pipeline_service.update_pipeline_definition(
+                "ws", "pipe", {"properties": {}}
+            )
+        assert mock_client.make_api_request.call_count == 1
+
     def test_update_pipeline_definition_requires_platform_for_metadata(
         self, pipeline_service
     ):
@@ -660,6 +756,12 @@ class TestFabricPipelineService:
         with open(out_file) as f:
             saved = json.load(f)
         assert saved["pipeline_content_json"] == definition_payload
+        reloaded = pipeline_service._load_pipeline_from_file(out_file)
+        pipeline_service.update_pipeline_definition("ws-1", "pipe-1", reloaded)
+        parts = mock_client.make_api_request.call_args.kwargs["payload"]["definition"][
+            "parts"
+        ]
+        assert _decode_payload(parts[0]["payload"]) == definition_payload
 
     def test_get_pipeline_definition_save_to_path_bad_parent(self, pipeline_service):
         with pytest.raises(FabricValidationError):
@@ -994,7 +1096,7 @@ class TestFabricPipelineService:
             400, "datasource type SqlAnalyticsEndpoint is invalid"
         )
 
-        with pytest.raises(FabricValidationError, match="Lakehouse connection ID"):
+        with pytest.raises(FabricValidationError, match="SQL analytics endpoint"):
             pipeline_service.add_copy_activity_to_pipeline(
                 workspace_id="ws-1",
                 pipeline_name="Pipe",
@@ -1806,6 +1908,20 @@ class TestGetPipelineActivityRuns:
         activity = result["activities"][0]
         assert activity["status"] == "Failed"
         assert activity["error_message"] == "Connection timeout"
+        assert activity["error_code"] == "TIMEOUT"
+
+    def test_activity_failure_code_is_not_inferred(self, pipeline_service):
+        project = pipeline_service._transform_activity_run
+        error = {
+            "message": "Connection timeout",
+            "errorCode": "Upstream",
+            "code": "Other",
+        }
+        assert project({"status": "Failed", "error": error})["error_code"] == "Upstream"
+        assert "error_code" not in project({"status": "Succeeded", "error": error})
+        assert "error_code" not in project(
+            {"status": "Failed", "error": {"message": "Connection timeout"}}
+        )
 
     def test_get_pipeline_activity_runs_empty_workspace_id(self, pipeline_service):
         """Test validation error for empty workspace ID."""

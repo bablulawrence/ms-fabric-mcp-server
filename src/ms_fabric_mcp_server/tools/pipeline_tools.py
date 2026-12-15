@@ -8,12 +8,14 @@ creating pipelines with Copy Activities for data ingestion.
 
 import logging
 from typing import TYPE_CHECKING, Any, Dict, Optional
+from uuid import UUID
 
 if TYPE_CHECKING:
     from fastmcp import FastMCP
 
 from ..services import (FabricItemService, FabricPipelineService,
                         FabricWorkspaceService)
+from ..services.resolver import ResourceResolver
 from .base import (format_error_response, format_success_response,
                    handle_tool_errors, log_tool_invocation)
 
@@ -25,6 +27,7 @@ def register_pipeline_tools(
     pipeline_service: FabricPipelineService,
     workspace_service: FabricWorkspaceService,
     item_service: FabricItemService,
+    resolver: Optional[ResourceResolver] = None,
 ):
     """Register pipeline management MCP tools.
 
@@ -107,8 +110,8 @@ def register_pipeline_tools(
 
         if pipeline_content_json is not None and pipeline_file_path is not None:
             return format_error_response(
-                "VALIDATION_ERROR",
                 "Provide either pipeline_content_json or pipeline_file_path, not both.",
+                "VALIDATION_ERROR",
             )
 
         if pipeline_file_path is not None:
@@ -182,18 +185,22 @@ def register_pipeline_tools(
         the pipeline definition. The Copy Activity will be appended to any existing
         activities in the pipeline.
 
-        **Use this tool when:**
-        - You have an existing pipeline and want to add a new Copy Activity
-        - You're building complex pipelines with multiple data copy operations
-        - You want to incrementally build a pipeline
+        Use this for a single Copy or custom SQL and policies. For direct table
+        copies with dependencies, prefer one edit_pipeline batch when available.
 
         Parameters:
             workspace_name: The display name of the workspace containing the pipeline.
             pipeline_name: Name of the existing pipeline to update.
-            source_type: Type of source (e.g., "AzurePostgreSqlSource", "AzureSqlSource", "SqlServerSource").
-            source_connection_id: Fabric workspace connection ID for source database.
-                For `source_access_mode="sql"` with `LakehouseTableSource`, use a
-                Lakehouse connection ID (not a SQL analytics endpoint connection).
+            source_type: Exact Fabric source type for an external source. Use
+                SqlServerSource for SQL Server, AzureSqlSource for Azure SQL,
+                PostgreSqlSource for gateway PostgreSQL, and AzurePostgreSqlSource
+                for Azure Database for PostgreSQL. For Lakehouse-to-Lakehouse reads
+                or transforms, prefer a Spark notebook or OneLake shortcut; if a
+                Lakehouse Copy Activity is needed, pass full activity JSON with
+                source `connectionSettings` (`workspaceId` and `artifactId`) via
+                `edit_pipeline(activities=...)` or `add_activity_to_pipeline`.
+            source_connection_id: Fabric workspace connection ID for the external
+                source database.
             source_table_schema: Schema name of the source table (e.g., "public", "dbo").
             source_table_name: Name of the source table (e.g., "movie").
             destination_lakehouse_id: Workspace artifact ID of the destination Lakehouse.
@@ -201,6 +208,8 @@ def register_pipeline_tools(
             destination_table_name: Name for the destination table in Lakehouse.
             activity_name: Optional custom name for the activity (default: auto-generated).
             source_access_mode: Source access mode ("direct" or "sql"). Default is "direct".
+                Use "sql" with `source_sql_query` to run a custom SELECT against a SQL
+                source (e.g., to filter rows or exclude/cast unsupported columns).
             source_sql_query: Optional SQL query for sql access mode.
             table_action_option: Table action option (default: "Append", options: "Append", "Overwrite").
             apply_v_order: Apply V-Order optimization (default: True).
@@ -254,20 +263,20 @@ def register_pipeline_tools(
                 activity_name="CopyCustomersData"
             )
 
-            # SQL fallback mode (use when direct Lakehouse copy fails with
-            # "datasource type Lakehouse is invalid" error):
+            # SQL query mode against an external SQL source (e.g., to filter rows
+            # or cast/exclude unsupported column types):
             result = add_copy_activity_to_pipeline(
                 workspace_name="Analytics Workspace",
                 pipeline_name="My_Existing_Pipeline",
-                source_type="LakehouseTableSource",
-                source_connection_id=lakehouse_conn_id,  # Lakehouse connection ID
+                source_type="AzureSqlSource",
+                source_connection_id="12345678-1234-1234-1234-123456789abc",
                 source_table_schema="dbo",
                 source_table_name="fact_sale",
                 destination_lakehouse_id=lakehouse_id,
                 destination_connection_id=lakehouse_conn_id,
-                destination_table_name="fact_sale_copy",
+                destination_table_name="fact_sale_filtered",
                 source_access_mode="sql",
-                source_sql_query="SELECT * FROM dbo.fact_sale"  # optional
+                source_sql_query="SELECT SaleKey, TotalExcludingTax FROM dbo.fact_sale"
             )
 
             # Medallion bronze landing on a schema-enabled Lakehouse:
@@ -693,12 +702,15 @@ def register_pipeline_tools(
     @mcp.tool(title="Get Pipeline Definition")
     @handle_tool_errors
     def get_pipeline_definition(
-        workspace_name: str,
-        pipeline_name: str,
+        workspace_name: Optional[str] = None,
+        pipeline_name: Optional[str] = None,
         format: Optional[str] = None,
         save_to_path: Optional[str] = None,
+        workspace_id: Optional[UUID] = None,
+        pipeline_id: Optional[UUID] = None,
+        refresh: bool = False,
     ) -> dict:
-        """Get a Fabric pipeline definition (decoded JSON).
+        """Get decoded JSON using either both names or both IDs. Set refresh to bypass name caching.
 
         Parameters:
             workspace_name: The display name of the workspace containing the pipeline.
@@ -722,50 +734,56 @@ def register_pipeline_tools(
             f"Fetching definition for pipeline '{pipeline_name}' in workspace '{workspace_name}'"
         )
 
-        workspace_id = workspace_service.resolve_workspace_id(workspace_name)
-        workspace = workspace_service.get_workspace_by_id(workspace_id)
-        pipeline = item_service.get_item_by_name(
-            workspace_id, pipeline_name, "DataPipeline"
-        )
-
+        if (
+            workspace_id
+            and pipeline_id
+            and workspace_name is None
+            and pipeline_name is None
+        ):
+            ws_id, pipe_id = str(workspace_id), str(pipeline_id)
+        elif (
+            workspace_name
+            and pipeline_name
+            and workspace_id is None
+            and pipeline_id is None
+        ):
+            if resolver and not (
+                len(workspace_name) == 36 and workspace_name.count("-") == 4
+            ):
+                ws_id, pipe_id = resolver.resolve(
+                    workspace_name, pipeline_name, "DataPipeline", refresh
+                )
+            else:
+                ws_id = workspace_service.resolve_workspace_id(workspace_name)
+                workspace_name = workspace_service.get_workspace_by_id(
+                    ws_id
+                ).display_name
+                pipe_id = item_service.get_item_by_name(
+                    ws_id, pipeline_name, "DataPipeline"
+                ).id
+        else:
+            return format_error_response(
+                "Provide both names or both IDs, not a mixture.", "VALIDATION_ERROR"
+            )
         definition_result = pipeline_service.get_pipeline_definition(
-            workspace_id=workspace_id,
-            pipeline_id=pipeline.id,
+            workspace_id=ws_id,
+            pipeline_id=pipe_id,
             format=format,
             save_to_path=save_to_path,
         )
 
-        if save_to_path is not None:
-            result = {
-                "status": "success",
-                "pipeline_id": pipeline.id,
-                "pipeline_name": pipeline.display_name,
-                "workspace_name": workspace.display_name,
-                "workspace_id": workspace_id,
-                **definition_result,
-            }
-            logger.info(
-                f"Pipeline definition saved for {pipeline.display_name} ({pipeline.id})"
-            )
-            return result
-
-        result = {
+        return {
             "status": "success",
-            "pipeline_id": pipeline.id,
-            "pipeline_name": pipeline.display_name,
-            "workspace_name": workspace.display_name,
-            "workspace_id": workspace_id,
-            "pipeline_content_json": definition_result["pipeline_content_json"],
+            "pipeline_id": pipe_id,
+            "pipeline_name": pipeline_name,
+            "workspace_name": workspace_name,
+            "workspace_id": ws_id,
+            **{
+                key: value
+                for key, value in definition_result.items()
+                if value is not None
+            },
         }
-
-        platform = definition_result.get("platform")
-        if platform is not None:
-            result["platform"] = platform
-
-        logger.info(
-            f"Pipeline definition fetched successfully for {pipeline.display_name} ({pipeline.id})"
-        )
-        return result
 
     @mcp.tool(title="Update Pipeline Definition")
     @handle_tool_errors
@@ -802,14 +820,14 @@ def register_pipeline_tools(
 
         if pipeline_content_json is not None and pipeline_file_path is not None:
             return format_error_response(
-                "VALIDATION_ERROR",
                 "Provide either pipeline_content_json or pipeline_file_path, not both.",
+                "VALIDATION_ERROR",
             )
 
         if pipeline_content_json is None and pipeline_file_path is None:
             return format_error_response(
-                "VALIDATION_ERROR",
                 "Provide either pipeline_content_json or pipeline_file_path.",
+                "VALIDATION_ERROR",
             )
 
         if pipeline_file_path is not None:
@@ -1062,7 +1080,7 @@ def register_pipeline_tools(
             Dictionary with status, activity_count, pipeline_name, and activities list.
             Each activity contains: activity_name, activity_type, status, duration_ms,
             start_time, end_time, rows_read (Copy only), rows_written (Copy only),
-            error_message (if failed).
+            error_message and the upstream error_code when supplied for a failed activity.
 
         Example:
             ```python

@@ -23,6 +23,8 @@ class FabricItemNotFoundError(FabricError):
 
     def __init__(self, item_type: str, item_name: str, workspace_name: str):
         message = f"{item_type} '{item_name}' not found in workspace '{workspace_name}'"
+        if item_type == "Pipeline":
+            message += ". For a Fabric data pipeline, use item_type='DataPipeline'."
         super().__init__(message)
         self.item_type = item_type
         self.item_name = item_name
@@ -59,6 +61,31 @@ class FabricAPIError(FabricError):
         super().__init__(full_message)
         self.status_code = status_code
         self.response_body = response_body
+
+
+class FabricOperationPendingError(FabricAPIError):
+    """Fabric accepted the operation but the client could not confirm completion."""
+
+    def __init__(self, operation_id: str, retry_after: int):
+        super().__init__(
+            202,
+            f"Completion of operation {operation_id} is unconfirmed. "
+            f"Check operations/{operation_id} before submitting another write.",
+        )
+        self.operation_id = operation_id
+        self.retry_after = retry_after
+
+
+class FabricOperationResultError(FabricAPIError):
+    """The operation succeeded but retrieving its result did not."""
+
+    def __init__(self, operation_id: str, reason: str):
+        super().__init__(
+            200,
+            f"Operation {operation_id} succeeded, but its result is unavailable: {reason}. "
+            "Retry get_operation_result only, not the original operation.",
+        )
+        self.operation_id = operation_id
 
 
 class FabricValidationError(FabricError):
@@ -131,6 +158,8 @@ __all__ = [
     "FabricWorkspaceNotFoundError",
     "FabricJobTimeoutError",
     "FabricAPIError",
+    "FabricOperationPendingError",
+    "FabricOperationResultError",
     "FabricValidationError",
     "FabricConfigError",
     "FabricConnectionError",

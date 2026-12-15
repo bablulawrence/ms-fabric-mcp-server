@@ -307,7 +307,11 @@ def register_notebook_tools(mcp: "FastMCP", notebook_service: FabricNotebookServ
     @mcp.tool(title="List Notebook Runs")
     @handle_tool_errors
     def list_notebook_runs(
-        workspace_name: str, notebook_name: str, limit: Optional[int] = None
+        workspace_name: str,
+        notebook_name: str,
+        limit: Optional[int] = None,
+        single_page: bool = False,
+        continuation_token: Optional[str] = None,
     ) -> dict:
         """List all Livy sessions (run history) for a notebook.
 
@@ -322,7 +326,9 @@ def register_notebook_tools(mcp: "FastMCP", notebook_service: FabricNotebookServ
         Parameters:
             workspace_name: The display name of the workspace containing the notebook.
             notebook_name: Name of the notebook.
-            limit: Optional maximum number of sessions to return.
+            limit: Optional maximum number of sessions for an unpaged listing.
+            single_page: Return one Fabric page with a continuation_token, null at the end.
+            continuation_token: Resume with the next page for this notebook.
 
         Returns:
             Dictionary with:
@@ -366,7 +372,11 @@ def register_notebook_tools(mcp: "FastMCP", notebook_service: FabricNotebookServ
         )
 
         result = notebook_service.list_notebook_runs(
-            workspace_name=workspace_name, notebook_name=notebook_name, limit=limit
+            workspace_name=workspace_name,
+            notebook_name=notebook_name,
+            limit=limit,
+            single_page=single_page,
+            continuation_token=continuation_token,
         )
 
         if result.get("status") == "success":

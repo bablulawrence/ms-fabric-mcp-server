@@ -57,7 +57,7 @@ Use the values from `.env.integration`:
 - Pipeline copy inputs (source/destination connection, table, schema):
   - `FABRIC_TEST_SOURCE_TYPE`
   - `FABRIC_TEST_SOURCE_CONNECTION_ID`
-  - `FABRIC_TEST_SOURCE_SQL_CONNECTION_ID` (Lakehouse connection for SQL fallback mode)
+  - `FABRIC_TEST_SOURCE_SQL_QUERY` (optional custom `SELECT` for `source_access_mode="sql"` against an external SQL source)
   - `FABRIC_TEST_SOURCE_SCHEMA`
   - `FABRIC_TEST_SOURCE_TABLE`
   - `FABRIC_TEST_DEST_CONNECTION_ID`
@@ -205,11 +205,11 @@ Notes:
 1. `create_pipeline`
 2. `add_activity_to_pipeline` (Wait activity - 5 seconds)
 3. `add_activity_to_pipeline` (Second Wait activity - depends on first)
-4. `add_copy_activity_to_pipeline` (SQL fallback mode)
+4. `add_copy_activity_to_pipeline` (external database source; pass `source_access_mode="sql"` and `source_sql_query` when testing a custom SQL query against a SQL source; for Lakehouse-to-Lakehouse reads, use a Spark notebook or full `activities` JSON with `connectionSettings`)
    ```
-   source_type="LakehouseTableSource"
-   source_connection_id=FABRIC_TEST_SOURCE_SQL_CONNECTION_ID  # Lakehouse connection ID
-   source_access_mode="sql"
+   source_type=FABRIC_TEST_SOURCE_TYPE
+   source_connection_id=FABRIC_TEST_SOURCE_CONNECTION_ID
+   source_access_mode="direct"  # or "sql" with source_sql_query
    table_action_option="Overwrite"
    ```
 5. `add_notebook_activity_to_pipeline` (depends on Wait activity)

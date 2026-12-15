@@ -6,6 +6,7 @@ This module provides the server factory function that creates a FastMCP server
 pre-configured with all Fabric tools.
 """
 
+import inspect
 import logging
 import os
 from typing import Optional
@@ -57,7 +58,11 @@ def create_fabric_server(
     logger.info(f"Creating Fabric MCP server: {server_name}")
 
     # Create FastMCP server
-    mcp = FastMCP(server_name)
+    # Bound discovery frames for stdio clients with a 64 KiB line reader.
+    if "list_page_size" in inspect.signature(FastMCP).parameters:
+        mcp = FastMCP(server_name, list_page_size=32)
+    else:
+        mcp = FastMCP(server_name)
 
     # Register all Fabric tools
     register_fabric_tools(mcp)

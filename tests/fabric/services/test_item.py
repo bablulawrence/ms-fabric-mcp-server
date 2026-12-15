@@ -83,10 +83,38 @@ class TestFabricItemService:
             "workspaces/ws-1/items?type=Notebook&rootFolderId=folder-1&recursive=false",
         )
 
+    def test_paged_items_keep_filters(self, item_service, mock_fabric_client):
+        mock_fabric_client.make_api_request.side_effect = [
+            MockResponseFactory.success({"value": [], "continuationToken": "a+b"}),
+            MockResponseFactory.success(FabricDataFactory.item_list(1, "Notebook")),
+        ]
+        items = item_service.list_items("ws-1", "Notebook", "f", recursive=False)
+        assert len(items) == 1
+        mock_fabric_client.make_api_request.assert_called_with(
+            "GET",
+            "workspaces/ws-1/items?type=Notebook&rootFolderId=f&recursive=false&continuationToken=a%2Bb",
+        )
+
+    def test_repeated_token_does_not_loop(self, item_service, mock_fabric_client):
+        mock_fabric_client.make_api_request.side_effect = [
+            MockResponseFactory.success({"value": [], "continuationToken": "same"})
+        ] * 2
+        with pytest.raises(FabricError, match="repeated continuation"):
+            item_service.list_items("ws")
+
     def test_list_items_invalid_type(self, item_service):
         """Invalid type filter raises validation error."""
         with pytest.raises(FabricValidationError):
-            item_service.list_items("ws-1", "NotAType")
+            item_service.list_items("ws-1", "Invalid type!")
+
+    def test_forward_compatible_type_filter(self, item_service, mock_fabric_client):
+        mock_fabric_client.make_api_request.return_value = MockResponseFactory.success(
+            {"value": []}
+        )
+        assert item_service.list_items("ws", "Ontology") == []
+        mock_fabric_client.make_api_request.assert_called_once_with(
+            "GET", "workspaces/ws/items?type=Ontology"
+        )
 
     def test_resolve_folder_id_from_path_creates_missing(
         self, item_service, mock_fabric_client
@@ -494,4 +522,4 @@ class TestFabricItemService:
         assert lakehouse.id == "lh-1"
         call_kwargs = mock_fabric_client.make_api_request.call_args.kwargs
         payload = call_kwargs["payload"]
-        assert payload["creationPayload"]["enableSchemas"] is False
+        assert "creationPayload" not in payload

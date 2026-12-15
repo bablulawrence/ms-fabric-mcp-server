@@ -17,6 +17,39 @@ class TestCLI:
         parsed = cli.parse_args(["--log-level", "DEBUG"])
 
         assert parsed.log_level == "DEBUG"
+        assert parsed.profile == "all"
+
+    @pytest.mark.parametrize("profile", ["discovery", "authoring"])
+    def test_main_applies_focused_profiles(self, profile):
+        """Focused profiles enable only their allowlisted tools."""
+        from ms_fabric_mcp_server import cli
+
+        server = Mock()
+        with patch(
+            "ms_fabric_mcp_server.cli.create_fabric_server", return_value=server
+        ):
+            cli.main(["--profile", profile])
+
+        server.enable.assert_called_once_with(
+            names=set(cli.PROFILES[profile]), only=True
+        )
+        server.run.assert_called_once_with()
+
+    def test_authoring_profile_extends_discovery_without_overlapping_editors(self):
+        """Authoring profile covers discovery and omits overlapping individual editors."""
+        from ms_fabric_mcp_server import cli
+
+        assert cli.PROFILES["discovery"] < cli.PROFILES["authoring"]
+        assert "get_operation_result" in cli.PROFILES["authoring"]
+        legacy_overlap = {
+            "add_copy_activity_to_pipeline",
+            "add_activity_dependency",
+            "add_measures_to_semantic_model",
+            "delete_measures_from_semantic_model",
+            "update_notebook_definition",
+            "update_semantic_model_definition",
+        }
+        assert cli.PROFILES["authoring"].isdisjoint(legacy_overlap)
 
     def test_main_runs_server(self):
         """Main creates server and runs it."""

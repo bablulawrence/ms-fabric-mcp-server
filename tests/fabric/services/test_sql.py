@@ -320,6 +320,21 @@ class TestFabricSQLService:
         assert result.status == "error"
         mock_conn.close.assert_called_once()
 
+    def test_bounded_query_returns_only_requested_rows(self, sql_service):
+        service, *_ = sql_service
+        conn = Mock()
+        cursor = conn.cursor.return_value
+        cursor.description = [("value",)]
+        cursor.fetchmany.return_value = [(1,), (2,)]
+        service._create_connection = Mock(return_value=conn)
+        result = service.execute_sql_query("sql", "select value", max_rows=1)
+        assert result.data == [{"value": 1}] and result.truncated
+        cursor.fetchall.assert_not_called()
+        cursor.fetchmany.assert_called_once_with(2)
+        cursor.fetchmany.return_value = [("x" * 300000,)]
+        large = service.execute_sql_query("sql", "select value", max_rows=10)
+        assert not large.data and large.truncated
+
     def test_execute_sql_query_closes_on_success(self, sql_service):
         """execute_sql_query creates independent connection and closes it."""
         service, _, _, _, _ = sql_service
@@ -539,7 +554,9 @@ class TestResolveOdbcDriver:
         pyodbc_mock.drivers.return_value = ["ODBC Driver 18 for SQL Server"]
         monkeypatch.setattr(sql_module, "pyodbc", pyodbc_mock)
 
-        with pytest.raises(FabricConnectionError, match="ODBC Driver 99 for SQL Server"):
+        with pytest.raises(
+            FabricConnectionError, match="ODBC Driver 99 for SQL Server"
+        ):
             sql_module._resolve_odbc_driver()
 
     def test_no_compatible_driver_raises(self, sql_module, monkeypatch):
@@ -549,7 +566,9 @@ class TestResolveOdbcDriver:
         pyodbc_mock.drivers.return_value = ["FreeTDS"]
         monkeypatch.setattr(sql_module, "pyodbc", pyodbc_mock)
 
-        with pytest.raises(FabricConnectionError, match="No compatible SQL Server ODBC driver"):
+        with pytest.raises(
+            FabricConnectionError, match="No compatible SQL Server ODBC driver"
+        ):
             sql_module._resolve_odbc_driver()
 
     def test_pyodbc_unavailable_raises(self, sql_module, monkeypatch):
@@ -608,5 +627,7 @@ class TestCreateConnectionUsesResolver:
         pyodbc_mock.drivers.return_value = []
         service._get_token_bytes = Mock(return_value=b"token")
 
-        with pytest.raises(FabricConnectionError, match="No compatible SQL Server ODBC driver"):
+        with pytest.raises(
+            FabricConnectionError, match="No compatible SQL Server ODBC driver"
+        ):
             service._create_connection("server-host", "mydb")

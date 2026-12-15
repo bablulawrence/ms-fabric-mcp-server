@@ -173,25 +173,55 @@ async def test_packaged_wheel_supports_copilot_stdio_sequence(
             },
         )
         tool_names = {tool["name"] for tool in tools_response["result"]["tools"]}
-        assert "list_workspaces" in tool_names
+        while cursor := tools_response["result"].get("nextCursor"):
+            tools_response = await _request(
+                process,
+                {
+                    "jsonrpc": "2.0",
+                    "id": 100 + len(tool_names),
+                    "method": "tools/list",
+                    "params": {"cursor": cursor},
+                },
+            )
+            names = {tool["name"] for tool in tools_response["result"]["tools"]}
+            assert names and names.isdisjoint(tool_names)
+            tool_names.update(names)
+        assert {
+            "list_workspaces",
+            "edit_pipeline",
+            "upload_lakehouse_file",
+        } <= tool_names
 
-        call_response = await _request(
+        invalid = await _request(
             process,
             {
                 "jsonrpc": "2.0",
                 "id": 4,
                 "method": "tools/call",
                 "params": {
-                    "name": "list_workspaces",
-                    "arguments": {},
+                    "name": "update_pipeline_definition",
+                    "arguments": {"workspace_name": "Lab", "pipeline_name": "Test"},
                 },
             },
-            timeout_seconds=90,
         )
-        structured = call_response["result"]["structuredContent"]
-        assert structured["status"] in {"success", "error"}
+        assert invalid["result"]["isError"] is True
+        error = invalid["result"]["structuredContent"]
+        assert error["status"] == "error"
+        assert error["error_code"] == "VALIDATION_ERROR"
+        assert "pipeline_file_path" in error["message"]
 
         if os.getenv("FABRIC_PACKAGED_PROTOCOL_REQUIRE_LIVE") == "1":
+            call_response = await _request(
+                process,
+                {
+                    "jsonrpc": "2.0",
+                    "id": 5,
+                    "method": "tools/call",
+                    "params": {"name": "list_workspaces", "arguments": {}},
+                },
+                timeout_seconds=90,
+            )
+            structured = call_response["result"]["structuredContent"]
             workspace_name = os.getenv("FABRIC_TEST_WORKSPACE_NAME")
             assert workspace_name, (
                 "FABRIC_TEST_WORKSPACE_NAME is required when live packaged "

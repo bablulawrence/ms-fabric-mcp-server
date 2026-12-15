@@ -99,6 +99,9 @@ class FabricPipelineService:
                 file_path,
                 f"Cannot read file: {exc}",
             )
+        if isinstance(content, dict) and "pipeline_content_json" in content:
+            # Saved exports wrap the content and keep .platform metadata separate.
+            content = content["pipeline_content_json"]
         if not isinstance(content, dict) or not content:
             raise FabricValidationError(
                 "pipeline_file_path",
@@ -413,7 +416,8 @@ class FabricPipelineService:
         logger.debug("Copy Activity definition built successfully")
         return definition
 
-    def _get_source_dataset_type(self, source_type: str) -> str:
+    @staticmethod
+    def _get_source_dataset_type(source_type: str) -> str:
         """Map source type to dataset type.
 
         Args:
@@ -469,13 +473,15 @@ class FabricPipelineService:
                 "source_sql_query requires source_access_mode='sql'",
             )
 
-    def _resolve_source_type(self, source_type: str, source_access_mode: str) -> str:
-        if source_access_mode == "sql":
+    @staticmethod
+    def _resolve_source_type(source_type: str, source_access_mode: str) -> str:
+        if source_access_mode == "sql" and source_type == "LakehouseTableSource":
             return "AzureSqlSource"
         return source_type
 
+    @classmethod
     def _build_copy_activity(
-        self,
+        cls,
         workspace_id: str,
         source_type: str,
         source_connection_id: str,
@@ -493,10 +499,10 @@ class FabricPipelineService:
         source_sql_query: Optional[str] = None,
         destination_table_schema: str = "dbo",
     ) -> Dict[str, Any]:
-        effective_source_type = self._resolve_source_type(
+        effective_source_type = cls._resolve_source_type(
             source_type, source_access_mode
         )
-        source_dataset_type = self._get_source_dataset_type(effective_source_type)
+        source_dataset_type = cls._get_source_dataset_type(effective_source_type)
 
         include_schema = not (
             source_access_mode == "direct" and source_type == "LakehouseTableSource"
@@ -519,7 +525,18 @@ class FabricPipelineService:
             },
         }
         if source_access_mode == "sql" and source_sql_query:
-            source_settings["sqlReaderQuery"] = source_sql_query
+            query_key = (
+                "query"
+                if effective_source_type
+                in {
+                    "PostgreSqlSource",
+                    "AzurePostgreSqlSource",
+                    "MySqlSource",
+                    "AzureMySqlSource",
+                }
+                else "sqlReaderQuery"
+            )
+            source_settings[query_key] = source_sql_query
 
         copy_activity = {
             "name": "CopyDataToLakehouse",
@@ -1046,6 +1063,12 @@ class FabricPipelineService:
                 payload=payload,
                 wait_for_lro=True,
             )
+            self._verify_pipeline_content(
+                workspace_id,
+                pipeline_id,
+                pipeline_content_json,
+                platform if update_metadata else None,
+            )
 
         except FabricValidationError:
             raise
@@ -1383,26 +1406,8 @@ class FabricPipelineService:
 
             existing_definition["properties"]["activities"].append(copy_activity)
 
-            # Encode updated definition
-            encoded_definition = self._encode_definition(existing_definition)
-
-            # Update the pipeline using updateDefinition endpoint
-            update_payload = {
-                "definition": {
-                    "parts": [
-                        {
-                            "path": "pipeline-content.json",
-                            "payload": encoded_definition,
-                            "payloadType": "InlineBase64",
-                        }
-                    ]
-                }
-            }
-
-            self.client.make_api_request(
-                "POST",
-                f"workspaces/{workspace_id}/items/{pipeline.id}/updateDefinition",
-                payload=update_payload,
+            self._update_pipeline_definition(
+                workspace_id, pipeline.id, existing_definition
             )
 
             logger.info(
@@ -1419,8 +1424,10 @@ class FabricPipelineService:
                 raise FabricValidationError(
                     "source_connection_id",
                     source_connection_id,
-                    "SQL copy mode requires a Lakehouse connection ID. "
-                    "SQL analytics endpoint connections are not supported.",
+                    "SQL analytics endpoint connections are not supported as Copy "
+                    "Activity sources. For Lakehouse-to-Lakehouse reads, use a "
+                    "Spark notebook or OneLake shortcut, or provide complete "
+                    "activity JSON with source connectionSettings.",
                 )
             raise
         except Exception as exc:
@@ -1746,26 +1753,8 @@ class FabricPipelineService:
             # Append the activity from JSON
             existing_definition["properties"]["activities"].append(activity_json)
 
-            # Encode updated definition
-            encoded_definition = self._encode_definition(existing_definition)
-
-            # Update the pipeline using updateDefinition endpoint
-            update_payload = {
-                "definition": {
-                    "parts": [
-                        {
-                            "path": "pipeline-content.json",
-                            "payload": encoded_definition,
-                            "payloadType": "InlineBase64",
-                        }
-                    ]
-                }
-            }
-
-            self.client.make_api_request(
-                "POST",
-                f"workspaces/{workspace_id}/items/{pipeline.id}/updateDefinition",
-                payload=update_payload,
+            self._update_pipeline_definition(
+                workspace_id, pipeline.id, existing_definition
             )
 
             logger.info(
@@ -2262,6 +2251,44 @@ class FabricPipelineService:
             "POST",
             f"workspaces/{workspace_id}/items/{pipeline_id}/updateDefinition",
             payload=update_payload,
+            wait_for_lro=True,
+        )
+        self._verify_pipeline_content(workspace_id, pipeline_id, definition)
+
+    def _verify_pipeline_content(
+        self,
+        workspace_id: str,
+        pipeline_id: str,
+        expected: Dict[str, Any],
+        platform: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        saved = self.item_service.get_item_definition(workspace_id, pipeline_id)
+        parts = {
+            p["path"]: p["payload"]
+            for p in saved.get("definition", {}).get("parts", [])
+        }
+        if platform is not None:
+            actual = (
+                self._decode_definition(parts[".platform"])
+                if ".platform" in parts
+                else {}
+            )
+            metadata = actual.get("metadata", {})
+            if not actual or any(
+                key not in metadata or metadata[key] != value
+                for key, value in platform.get("metadata", {}).items()
+            ):
+                raise FabricError(
+                    f"Could not verify the saved metadata of pipeline {pipeline_id}. Inspect the item before retrying."
+                )
+        if (
+            "pipeline-content.json" in parts
+            and self._decode_definition(parts["pipeline-content.json"]) == expected
+        ):
+            return
+        raise FabricError(
+            f"Could not verify the saved content of pipeline {pipeline_id}. "
+            "Inspect the current definition before retrying."
         )
 
     def get_pipeline_activity_runs(
@@ -2375,6 +2402,7 @@ class FabricPipelineService:
         """Transform raw API response to curated activity run format."""
         output = raw.get("output") or {}
         error = raw.get("error") or {}
+        code = error.get("errorCode") or error.get("code")
 
         return {
             "activity_name": raw.get("activityName"),
@@ -2386,4 +2414,5 @@ class FabricPipelineService:
             "rows_read": output.get("rowsRead"),
             "rows_written": output.get("rowsCopied"),
             "error_message": error.get("message") if error else None,
+            **({"error_code": code} if code and raw.get("status") == "Failed" else {}),
         }

@@ -112,18 +112,18 @@ class FabricLakehouseFileService:
         create_url = f"{file_url}?{urlencode({'resource': 'file'})}"
         self._request("PUT", create_url)
 
-        file_bytes = local_path.read_bytes()
-        size_bytes = len(file_bytes)
-
-        if size_bytes:
-            append_url = f"{file_url}?{urlencode({'action': 'append', 'position': 0})}"
-            self._request(
-                "PATCH",
-                append_url,
-                data=file_bytes,
-                content_type="application/octet-stream",
-                content_length=size_bytes,
-            )
+        size_bytes = 0
+        with local_path.open("rb") as stream:
+            while chunk := stream.read(4 * 1024 * 1024):
+                append_url = f"{file_url}?{urlencode({'action': 'append', 'position': size_bytes})}"
+                self._request(
+                    "PATCH",
+                    append_url,
+                    data=chunk,
+                    content_type="application/octet-stream",
+                    content_length=len(chunk),
+                )
+                size_bytes += len(chunk)
 
         flush_url = (
             f"{file_url}?{urlencode({'action': 'flush', 'position': size_bytes})}"
