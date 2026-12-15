@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Tests](https://github.com/bablulawrence/ms-fabric-mcp-server/actions/workflows/tests.yml/badge.svg)](https://github.com/bablulawrence/ms-fabric-mcp-server/actions/workflows/tests.yml)
 
-A Model Context Protocol (MCP) server for Microsoft Fabric. Exposes Fabric operations (workspaces, notebooks, SQL, Livy, pipelines, jobs) as MCP tools that AI agents can invoke.
+A Model Context Protocol (MCP) server for Microsoft Fabric. Exposes Fabric operations (workspaces, Lakehouses, OneLake, notebooks, Spark diagnostics, Livy, pipelines, connections, schedules, semantic models, Power BI reports, SQL, and deployment bundles) as MCP tools that AI agents can invoke.
 
 > ⚠️ **Warning**: This package is intended for **development environments only** and should not be used in production. It includes tools that can perform destructive operations (e.g., `delete_item`, `delete_lakehouse_file`, `delete_activity_from_pipeline`) and execute arbitrary code via Livy Spark sessions. Always review AI-generated tool calls before execution.
 
@@ -14,7 +14,14 @@ A Model Context Protocol (MCP) server for Microsoft Fabric. Exposes Fabric opera
 The fastest way to use this MCP server is with `uvx`:
 
 ```bash
+# Full toolset (83 tools, default)
 uvx ms-fabric-mcp-server
+
+# Focused authoring profile for coding agents (30 tools, ~66% smaller schema)
+uvx ms-fabric-mcp-server --profile authoring
+
+# Read-only discovery profile (10 tools)
+uvx ms-fabric-mcp-server --profile discovery
 ```
 
 ## Installation
@@ -49,7 +56,7 @@ Uses **DefaultAzureCredential** from `azure-identity` - no explicit credential c
 
 ### VS Code Integration
 
-Add to your VS Code MCP settings (`.vscode/mcp.json` or User settings):
+Add to your VS Code MCP settings (`.vscode/mcp.json` or User settings). Pass `"--profile", "authoring"` for a compact 30-tool authoring catalog, or omit `--profile` for all 83 tools:
 
 ```json
 {
@@ -57,7 +64,7 @@ Add to your VS Code MCP settings (`.vscode/mcp.json` or User settings):
     "MS Fabric MCP Server": {
       "type": "stdio",
       "command": "uvx",
-      "args": ["ms-fabric-mcp-server"]
+      "args": ["ms-fabric-mcp-server", "--profile", "authoring"]
     }
   }
 }
@@ -72,7 +79,7 @@ Add to your `claude_desktop_config.json`:
   "mcpServers": {
     "fabric": {
       "command": "uvx",
-      "args": ["ms-fabric-mcp-server"]
+      "args": ["ms-fabric-mcp-server", "--profile", "authoring"]
     }
   }
 }
@@ -85,7 +92,7 @@ Add to your Codex `config.toml`:
 ```toml
 [mcp_servers.ms_fabric_mcp]
 command = "uvx"
-args = ["ms-fabric-mcp-server"]
+args = ["ms-fabric-mcp-server", "--profile", "authoring"]
 ```
 
 ### Running Standalone
@@ -93,6 +100,8 @@ args = ["ms-fabric-mcp-server"]
 ```bash
 # Using uvx (no installation needed)
 uvx ms-fabric-mcp-server
+uvx ms-fabric-mcp-server --profile authoring
+uvx ms-fabric-mcp-server --profile discovery
 
 # Direct execution (if installed)
 ms-fabric-mcp-server
@@ -189,6 +198,8 @@ Environment variables (all optional with sensible defaults):
 | `MCP_SERVER_NAME` | `ms-fabric-mcp-server` | Server name for MCP |
 | `MCP_LOG_LEVEL` | `INFO` | Logging level |
 | `AZURE_LOG_LEVEL` | `info` | Azure SDK logging level |
+| `FABRIC_ODBC_DRIVER` | *(auto-detect)* | Override ODBC driver name for SQL tools (auto-detects Driver 18, then Driver 17) |
+| `FABRIC_CONN_<NAME>` | *(none)* | Host-only secret env vars referenced by name in `manage_connection(action="create", credential_env_vars=...)` |
 
 Copy `.env.example` to `.env` and customize as needed.
 
@@ -212,16 +223,16 @@ In `dependencies`, map only activities gaining prerequisites to nonempty lists o
 
 | Tool Group | Count | Tools |
 |------------|-------|-------|
-| **Workspace** | 1 | `list_workspaces` |
-| **Item** | 9 | `list_items`, `get_item`, `list_folders`, `create_folder`, `move_folder`, `delete_folder`, `delete_item`, `rename_item`, `move_item_to_folder` |
-| **Lakehouse** | 4 | `create_lakehouse`, `list_lakehouse_files`, `upload_lakehouse_file`, `delete_lakehouse_file` |
-| **Notebook** | 6 | `create_notebook`, `get_notebook_definition`, `update_notebook_definition`, `get_notebook_run_details`, `list_notebook_runs`, `get_notebook_driver_logs` |
-| **Job** | 4 | `run_on_demand_job`, `get_job_status`, `get_job_status_by_url`, `get_operation_result` |
+| **Workspace & Discovery** | 3 | `list_workspaces`, `resolve_item`, `search_catalog` |
+| **Item & Folder** | 9 | `list_items`, `get_item`, `list_folders`, `create_folder`, `move_folder`, `delete_folder`, `delete_item`, `rename_item`, `move_item_to_folder` |
+| **Lakehouse & OneLake** | 7 | `create_lakehouse`, `list_lakehouse_files`, `upload_lakehouse_file`, `delete_lakehouse_file`, `inspect_onelake`, `list_shortcuts`, `create_onelake_shortcut` |
+| **Notebook & Diagnostics** | 9 | `create_notebook`, `get_notebook_definition`, `update_notebook_definition`, `get_notebook_cells`, `edit_notebook_cells`, `get_notebook_run_details`, `list_notebook_runs`, `get_notebook_driver_logs`, `diagnose_notebook_run` |
+| **Jobs, Schedules & Connections** | 9 | `run_on_demand_job`, `get_job_status`, `get_job_status_by_url`, `get_operation_result`, `list_item_jobs`, `cancel_item_job`, `item_schedules`, `list_connections`, `manage_connection` |
 | **Livy** | 8 | `livy_create_session`, `livy_list_sessions`, `livy_get_session_status`, `livy_close_session`, `livy_run_statement`, `livy_get_statement_status`, `livy_cancel_statement`, `livy_get_session_log` |
-| **Pipeline** | 11 | `create_pipeline`, `add_copy_activity_to_pipeline`, `add_notebook_activity_to_pipeline`, `add_dataflow_activity_to_pipeline`, `add_activity_to_pipeline`, `delete_activity_from_pipeline`, `remove_activity_dependency`, `add_activity_dependency`, `get_pipeline_definition`, `update_pipeline_definition`, `get_pipeline_activity_runs` |
+| **Pipeline** | 12 | `create_pipeline`, `edit_pipeline`, `add_copy_activity_to_pipeline`, `add_notebook_activity_to_pipeline`, `add_dataflow_activity_to_pipeline`, `add_activity_to_pipeline`, `delete_activity_from_pipeline`, `remove_activity_dependency`, `add_activity_dependency`, `get_pipeline_definition`, `update_pipeline_definition`, `get_pipeline_activity_runs` |
 | **Dataflow** | 3 | `create_dataflow`, `get_dataflow_definition`, `run_dataflow` |
-| **Semantic Model** | 10 | `create_semantic_model`, `add_table_to_semantic_model`, `add_relationship_to_semantic_model`, `get_semantic_model_details`, `get_semantic_model_definition`, `update_semantic_model_definition`, `add_measures_to_semantic_model`, `delete_measures_from_semantic_model`, `delete_table_from_semantic_model`, `delete_relationship_from_semantic_model` |
-| **Power BI** | 2 | `refresh_semantic_model`, `execute_dax_query` |
+| **Semantic Model & Reporting** | 16 | `create_semantic_model`, `edit_semantic_model`, `add_table_to_semantic_model`, `add_relationship_to_semantic_model`, `get_semantic_model_details`, `get_semantic_model_definition`, `update_semantic_model_definition`, `add_measures_to_semantic_model`, `delete_measures_from_semantic_model`, `delete_table_from_semantic_model`, `delete_relationship_from_semantic_model`, `refresh_semantic_model`, `execute_dax_query`, `create_report`, `get_report_definition`, `add_report_pages` |
+| **Deployment & Git** | 4 | `export_definitions`, `compare_definitions`, `import_definitions`, `get_git_status` |
 | **SQL** *(optional)* | 3 | `get_sql_endpoint`, `execute_sql_query`, `execute_sql_statement` |
 
 ### Discovery and operation results
@@ -230,7 +241,7 @@ In `dependencies`, map only activities gaining prerequisites to nonempty lists o
 
 `edit_semantic_model` previews additive TMSL changes and in-place measure expression updates via `measure_updates` (`{table: {measure: dax}}`), preserving existing `lineageTag`, formatting and unrelated content. `get_report_definition` lists report parts or returns their contents. `create_report` takes a Fabric definition with a `definition.pbir` binding. `add_report_pages` extends reports stored in `report.json`, not split PBIR. For both editors, pass the preview version as `expected_version` with `preview=false` to write.
 
-Use `search_catalog` for discovery and `inspect_onelake` for Delta schemas, tables and columns without starting Spark. Use `list_shortcuts` and `create_onelake_shortcut` for internal references. `get_notebook_cells` lists cell indexes and optionally source. `edit_notebook_cells` accepts an index to source map, previews by default and requires the preview version for writes. `diagnose_notebook_run` includes timing and optional driver output.
+Use `search_catalog` for discovery and `inspect_onelake` for Delta schemas, tables and columns without starting Spark. Use `list_shortcuts` and `create_onelake_shortcut` for internal references. `get_notebook_cells` lists cell indexes, saved execution/output counts, and optionally cell source. `edit_notebook_cells` accepts an index to source map, previews by default and requires the preview version for writes. `diagnose_notebook_run` includes timing, Spark IDs, failure details, and (when `include_logs=true`) both a bounded `error_excerpt` stripped of Fabric Spark shutdown noise and recent driver `log_tail` lines.
 
 `execute_sql_query` returns at most 100 rows by default. Set `max_rows` from 1 to 1000. Check `truncated` because a 256 KiB row budget also applies. Use a filtered query or an aggregate for larger results.
 
@@ -261,7 +272,7 @@ If `pyodbc` is not available, the server starts without the SQL tools.
 
 ```bash
 # Clone and install with dev dependencies
-git clone https://github.com/your-org/ms-fabric-mcp-server.git
+git clone https://github.com/bablulawrence/ms-fabric-mcp-server.git
 cd ms-fabric-mcp-server
 pip install -e ".[dev,sql,telemetry]"
 
